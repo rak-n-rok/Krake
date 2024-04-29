@@ -643,7 +643,6 @@ Example:
 
     krakectl kube app create <application_name> -f <path_to_manifest> --cluster-resource-constraint <plural>.<group>
 
-
 .. _Prometheus: https://prometheus.io/
 .. _KSQL: https://github.com/confluentinc/ksql
 .. _OpenStack: https://www.openstack.org/
