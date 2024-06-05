@@ -3,6 +3,7 @@ stages:
   - lint
   - test
   - e2e
+  - cleanup
   - release
 
 variables:
@@ -261,6 +262,12 @@ pages-master:
       when: on_success
     - when: never
 
+#########################################################################################
+# Stage "e2e"
+#########################################################################################
+#
+#
+
 # Combine code coverage reports from previous tox runs for all different
 # Python environments. Report code coverage for Krake Python package and exit
 # with non-zero if the code coverage ratio is under 85%.
@@ -414,6 +421,11 @@ e2e-test-apps:
 #    #########################
 #    - time ansible-playbook ansible/integration_tests.yml --tags "krake_im" --limit krake-$CI_PIPELINE_ID-im
 
+#########################################################################################
+# Stage "cleanup"
+#########################################################################################
+#
+#
 
 e2e-cleanup:
   stage: release
@@ -447,6 +459,11 @@ e2e-cleanup:
     - ansible-playbook ansible/unprovision.yml
   when: always
 
+#########################################################################################
+# Stage "release"
+#########################################################################################
+#
+#
 
 pypi:
   stage: release
