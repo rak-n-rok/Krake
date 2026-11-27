@@ -188,8 +188,8 @@ def test_mnist_application(k8s_clusters):
         # in the main folder.
         minio_client = Minio(
             "localhost:9000",
-            access_key="minio-user",
-            secret_key="minio-user-super-secret",
+            access_key="rustfs-user",
+            secret_key="rustfs-user-super-secret",
             # Hardcoded insecure (http) connection
             secure=False,
         )

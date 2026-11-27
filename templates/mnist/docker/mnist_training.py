@@ -39,18 +39,18 @@ if minio_endpoint is None:
     ip = krake_shutdown_url.split(":")
     minio_endpoint = ip[1].strip("/") + ":9000"
 
-minio_user = os.getenv("MINIO_ROOT_USER")
-if minio_user is None:
-    minio_user = "minio-user"
+rustfs_access_key = os.getenv("RUSTFS_ACCESS_KEY")
+if rustfs_access_key is None:
+    rustfs_access_key = "rustfs-user"
 
-minio_pw = os.getenv("MINIO_ROOT_PASSWORD")
-if minio_pw is None:
-    minio_pw = "minio-user-super-secret"
+rustfs_secret_key = os.getenv("RUSTFS_SECRET_KEY")
+if rustfs_secret_key is None:
+    rustfs_secret_key = "rustfs-user-super-secret"
 
 minio_client = Minio(
     minio_endpoint,
-    access_key=minio_user,
-    secret_key=minio_pw,
+    access_key=rustfs_access_key,
+    secret_key=rustfs_secret_key,
     # Hardcoded insecure (http) connection
     secure=False,
 )

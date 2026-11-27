@@ -58,11 +58,12 @@
           - "{{ git_dir }}/docker/im/docker-compose.yaml"
         state: present
 
-    - name: Setup Minio docker container
+    # MinIO images on quay.io are no longer publicly pullable, we use RustFS now
+    - name: Setup RustFS docker container
       docker_container:
-        name: minio
-        image: quay.io/minio/minio
-        command: server /data
+        name: rustfs
+        image: rustfs/rustfs:1.0.6
+        command: /data
         state: started
         pull: yes
         container_default_behavior: compatibility
@@ -72,8 +73,10 @@
         volumes:
         - /data
         env:
-          MINIO_ROOT_USER: "minio-user"
-          MINIO_ROOT_PASSWORD: "minio-user-super-secret"
+          RUSTFS_ACCESS_KEY: "rustfs-user"
+          RUSTFS_SECRET_KEY: "rustfs-user-super-secret"
+          RUSTFS_ADDRESS: ":9000"
+          RUSTFS_VOLUMES: "/data"
 
     - name: Bootstrap etcd database with the test-specific resources
       shell : >
