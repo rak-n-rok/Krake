@@ -57,6 +57,10 @@ class ActionModule(ActionBase):
             with hosts_file.open("w") as fd:
                 json.dump(inventory, fd, sort_keys=True, indent=4)
 
+            # register VM addresses in the running Ansible inventory
+            if hasattr(self, "add_host"):
+                self.add_host(hostname, host_vars=host_vars)
+
             return {
                 "changed": True,
                 "add_host": dict(host_name=hostname, host_vars=host_vars),
