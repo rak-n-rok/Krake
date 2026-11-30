@@ -192,7 +192,7 @@
             - name: Check if two k8s clusters have been defined
               assert:
                 that:
-                  - "{{k8s_clusters | length}} == 2"
+                  - k8s_clusters | length == 2
                   - k8s_clusters[0] is defined
                   - k8s_clusters[1] is defined
 
@@ -253,16 +253,16 @@
           tags:
             - always
 
-        - name: Debug failed task '{{ ansible_failed_task.args._raw_params }}'
+        - name: Debug failed task {{ ansible_failed_task.name }}
           debug:
-            msg: "{{ ansible_failed_result.stdout_lines}}"
+            msg: "{{ ansible_failed_result.stdout_lines | default(ansible_failed_result.msg | default(ansible_failed_result)) }}"
           tags:
             - always
 
         #In order to trigger a fail in the gitlab CI/CD pipeline
-        - name: Trigger fail for '{{ ansible_failed_task.args._raw_params }}'
+        - name: Trigger fail for {{ ansible_failed_task.name }}
           fail:
-            msg: "Task '{{ ansible_failed_task.args._raw_params }}' failed"
+            msg: "Task '{{ ansible_failed_task.name }}' failed"
           tags:
             - always
 
