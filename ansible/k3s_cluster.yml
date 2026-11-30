@@ -27,20 +27,16 @@
       vars:
         outputs: "{{ stack | stack_outputs }}"
         jump_host: "{{ hostvars[gateway].ansible_user }}@{{ hostvars[gateway].ansible_host }}"
-        jump_key_file: "{{ hostvars[gateway].ansible_ssh_private_key_file or '~/.ssh/id_rsa' }}"
+        jump_key_file: "{{ inventory_dir }}/../.ssh/id_rsa"
       update_host:
         hostname: "{{ inventory_hostname }}"
         ansible_host: "{{ outputs.private_ip }}"
         ansible_user: ubuntu
-        ansible_ssh_common_args: '
-          -o StrictHostKeyChecking=No
+        ansible_ssh_common_args: >-
+          -o StrictHostKeyChecking=no
           -o UserKnownHostsFile=/dev/null
-          -o ProxyCommand="ssh
-              -o StrictHostKeyChecking=No
-              -o UserKnownHostsFile=/dev/null
-              {% if jump_key_file %} -i {{ jump_key_file }} {% endif %}
-              -W %h:%p -q {{ jump_host }}"'
-        ansible_ssh_private_key_file: "{{ key_file }}"
+          -o ProxyCommand="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i {{ jump_key_file }} -W %h:%p {{ jump_host }}"
+        ansible_ssh_private_key_file: "{{ jump_key_file }}"
         ansible_python_interpreter: python3
         private_ip: "{{ outputs.private_ip }}"
         public_ip: "{{ outputs.public_ip | default(None) }}"
@@ -65,6 +61,11 @@
       wait_for_connection:
         timeout: 600
         connect_timeout: 15
+      vars:
+        ansible_ssh_args: >-
+          -C -o ServerAliveInterval=30
+          -o ControlMaster=no
+          -o ControlPersist=no
 
     - name: Gathering facts
       setup:
