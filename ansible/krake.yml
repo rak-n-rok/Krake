@@ -33,14 +33,12 @@
         hostname: "{{ inventory_hostname }}"
         ansible_host: "{{ outputs.private_ip }}"
         ansible_user: ubuntu
-        ansible_ssh_common_args: '
-          -o StrictHostKeyChecking=No
+        ansible_ssh_common_args: >-
+          -o StrictHostKeyChecking=no
           -o UserKnownHostsFile=/dev/null
-          -o ProxyCommand="ssh
-              -o StrictHostKeyChecking=No
-              -o UserKnownHostsFile=/dev/null
-              {% if jump_key_file %} -i {{ jump_key_file }} {% endif %}
-              -W %h:%p -q {{ jump_host }}"'
+          -o ProxyCommand="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+          {% if jump_key_file %} -i {{ jump_key_file }} {% endif %}
+          -W %h:%p {{ jump_host }}"
         ansible_ssh_private_key_file: "{{ key_file }}"
         ansible_python_interpreter: python3
         private_ip: "{{ outputs.private_ip }}"
@@ -62,6 +60,11 @@
       wait_for_connection:
         timeout: 600
         connect_timeout: 15
+      vars:
+        ansible_ssh_args: >-
+          -C -o ServerAliveInterval=30
+          -o ControlMaster=no
+          -o ControlPersist=no
 
     - name: Gathering facts
       setup:
@@ -125,7 +128,9 @@
 
     - name: Update apt and install docker-ce
       apt:
-        name: docker-ce
+        name:
+          - docker-ce
+          - docker-compose-plugin
         state: latest
         update_cache: true
 
@@ -277,7 +282,6 @@
             name:
               - Jinja2
               - docker
-              - docker-compose
             executable: pip3
             extra_args: --user --no-build-isolation
 
