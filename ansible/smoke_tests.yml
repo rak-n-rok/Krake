@@ -13,14 +13,14 @@
         executable: pip3
         extra_args: --user
       environment:
-        PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+        PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
     # pytest and krakectl are installed locally in /home/krake/.local/bin which
     # isn't in the default PATH
     - name: Run smoke test for krake client
       command: "pytest {{ git_dir }}/{{ test_dir }}/test_krake_cli.py"
       environment:
-        PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+        PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 - name: Running smoke tests on minikube
@@ -45,14 +45,14 @@
             executable: pip3
             extra_args: --user
           environment:
-            PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
         # isn't in the default PATH
         - name: Run smoke test for Minikube
           command: "pytest {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
           environment:
-            PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
       when: groups['minikube_clusters'] is defined
 
@@ -81,7 +81,7 @@
             executable: pip3
             extra_args: --user
           environment:
-            PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
         # isn't in the default PATH
@@ -90,7 +90,7 @@
             cmd: "pytest -s {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
       rescue:
 
@@ -143,7 +143,7 @@
             executable: pip3
             extra_args: --user
           environment:
-            PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         - name: Test micro k8s kubectl command
           command:
@@ -160,7 +160,7 @@
             cmd: "kubectl config view"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
         # isn't in the default PATH
@@ -169,7 +169,7 @@
             cmd: "pytest -s {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ ansible_facts.env.PATH }}:{{ ansible_facts.env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
       rescue:
 
