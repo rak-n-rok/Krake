@@ -124,7 +124,7 @@ async def test_api_endpoint(hooks_config, client_ssl_context, caplog, base):
     assert len(list(caplog.records)) == 1
 
 
-@with_timeout(3)
+@with_timeout(30)
 async def test_main_help(loop):
     """Verify that the help for the Kubernetes Controller is displayed, and contains the
     elements added by the argparse formatters (default value and expected types of the

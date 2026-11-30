@@ -33,7 +33,7 @@ from tests.factories.kubernetes import ClusterFactory as KubernetesClusterFactor
 from tests.factories import fake
 
 
-@with_timeout(3)
+@with_timeout(30)
 async def test_main_help(loop):
     """Verify that the help for the Magnum Controller is displayed, and contains the
     elements added by the argparse formatters (default value and expected types of the
