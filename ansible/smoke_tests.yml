@@ -159,7 +159,7 @@
           delay: 20
           until: test_deps is succeeded
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
         - name: Test micro k8s kubectl command
           command:
@@ -176,7 +176,7 @@
             cmd: "kubectl config view"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
         # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
         # isn't in the default PATH
@@ -185,7 +185,7 @@
             cmd: "pytest -s {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
       rescue:
 
