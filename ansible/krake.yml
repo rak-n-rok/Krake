@@ -84,6 +84,10 @@
           # - docker.io
           - golang-cfssl
           - etcd-client
+      register: apt_install
+      retries: 5
+      delay: 20
+      until: apt_install is succeeded
 
     # FIXME: we shouldn't override the system wide pip and setuptools
     - name: Upgrade pip and setuptools to latest version
@@ -93,6 +97,10 @@
           - setuptools
         executable: pip3
         state: latest
+      register: pip_upgrade
+      retries: 5
+      delay: 20
+      until: pip_upgrade is succeeded
 
     - name: Prepare GPG key directory for kubectl
       ansible.builtin.file:
@@ -111,10 +119,18 @@
     - name: Update apt packages
       apt:
         update_cache: yes
+      register: apt_update
+      retries: 5
+      delay: 20
+      until: apt_update is succeeded
 
     - name: Install kubectl
       apt:
         name: kubectl
+      register: kubectl_install
+      retries: 5
+      delay: 20
+      until: kubectl_install is succeeded
 
     - name: Add Docker repository
       ansible.builtin.deb822_repository:
@@ -125,6 +141,10 @@
         components: stable
         signed_by: https://download.docker.com/linux/ubuntu/gpg
         state: present
+      register: docker_repo
+      retries: 5
+      delay: 20
+      until: docker_repo is succeeded
 
     - name: Update apt and install docker-ce
       apt:
@@ -133,6 +153,10 @@
           - docker-compose-plugin
         state: latest
         update_cache: true
+      register: docker_install
+      retries: 5
+      delay: 20
+      until: docker_install is succeeded
 
     # Inspired from https://stackoverflow.com/questions/37333305/ansible-create-a-user-with-sudo-privileges
     - name: Create 'wheel' group
@@ -284,6 +308,10 @@
               - docker
             executable: pip3
             extra_args: --user --no-build-isolation
+          register: docker_python
+          retries: 5
+          delay: 20
+          until: docker_python is succeeded
 
     - name: Krake infrastructure deployment
       tags:

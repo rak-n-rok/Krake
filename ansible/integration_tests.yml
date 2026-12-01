@@ -132,6 +132,10 @@
             state: present
             executable: pip3
             extra_args: --user
+          register: test_deps
+          retries: 5
+          delay: 20
+          until: test_deps is succeeded
           tags:
             - always
             - krake_im

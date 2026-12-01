@@ -88,6 +88,10 @@
           - python3-pip
           - conntrack
           - docker.io
+      register: apt_install
+      retries: 5
+      delay: 20
+      until: apt_install is succeeded
 
     # FIXME: we shouldn't override the system wide pip and setuptools
     - name: Upgrade pip and setuptools to latest version
@@ -97,6 +101,10 @@
           - setuptools
       executable: pip3
       state: latest
+      register: pip_upgrade
+      retries: 5
+      delay: 20
+      until: pip_upgrade is succeeded
 
     # TODO: Remove once issue is resolved
     #   C&H infra currently suffers from "MTU bug" when typical value of 1500 causes connectivity
@@ -156,12 +164,19 @@
         url: https://storage.googleapis.com/kubernetes-release/release/stable.txt
         return_content: yes
       register: kubectl_latest_version
+      retries: 5
+      delay: 20
+      until: kubectl_latest_version is succeeded
       when: kubectl_version == 'latest'
 
     - name: Get minikube and kubectl installation binaries
       vars:
         kubectl: "{{ kubectl_version if (kubectl_version != 'latest') else kubectl_latest_version.content | replace('\n', '') }}"
       get_url: url="{{ item.url }}" dest="{{ item.dest }}"
+      register: binary_download
+      retries: 5
+      delay: 20
+      until: binary_download is succeeded
       with_items:
         - url: "https://storage.googleapis.com/minikube/releases/{{ minikube_version }}/minikube-linux-amd64"
           dest: "{{ minikube_install_dir }}/minikube"
