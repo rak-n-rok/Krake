@@ -48,10 +48,10 @@ all:
     microk8s_clusters:
       hosts:
         k8s-cluster-$CI_PIPELINE_ID-1:
-          name: k8s-cluster-$CI_PIPELINE_ID-1
+          hostname: k8s-cluster-$CI_PIPELINE_ID-1
           network: krake-$CI_PIPELINE_ID-network
         k8s-cluster-$CI_PIPELINE_ID-2:
-          name: k8s-cluster-$CI_PIPELINE_ID-2
+          hostname: k8s-cluster-$CI_PIPELINE_ID-2
           network: krake-$CI_PIPELINE_ID-network
 
     krake_apps:

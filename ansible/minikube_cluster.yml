@@ -70,6 +70,9 @@
           -o ControlMaster=no
           -o ControlPersist=no
 
+    - name: Create shared Ansible temporary directory
+      raw: mkdir -p /tmp/.ansible/tmp && chmod 1777 /tmp/.ansible/tmp
+
     - name: Gathering facts
       setup:
 
@@ -123,12 +126,12 @@
     - name: Add hostname to /etc/hosts
       lineinfile:
         path: /etc/hosts
-        line: "127.0.0.1 {{ name }}"
+        line: "127.0.0.1 {{ hostname }}"
 
     - name: Set the machine's hostname
       copy:
         dest: "/etc/hostname"
-        content: "{{ name }}"
+        content: "{{ hostname }}"
 
     # Inspired from https://stackoverflow.com/questions/37333305/ansible-create-a-user-with-sudo-privileges
     - name: Create 'wheel' group
