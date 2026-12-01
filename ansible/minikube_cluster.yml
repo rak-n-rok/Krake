@@ -54,12 +54,7 @@
   become: yes
   tags:
     - setup
-  roles:
-    - authorized-keys
-  vars:
-    authorized_user: ubuntu
-  tasks:
-
+  pre_tasks:
     - name: Wait for Minikube VM to show up
       wait_for_connection:
         timeout: 600
@@ -71,7 +66,12 @@
           -o ControlPersist=no
 
     - name: Create shared Ansible temporary directory
-      raw: mkdir -p /tmp/.ansible/tmp && chmod 1777 /tmp/.ansible/tmp
+      raw: mkdir -p /var/tmp/.ansible/tmp && chmod 1777 /var/tmp/.ansible/tmp
+  roles:
+    - authorized-keys
+  vars:
+    authorized_user: ubuntu
+  tasks:
 
     - name: Gathering facts
       setup:

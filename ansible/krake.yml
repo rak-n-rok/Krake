@@ -65,7 +65,7 @@
           -o ControlPersist=no
 
     - name: Create shared Ansible temporary directory
-      raw: mkdir -p /tmp/.ansible/tmp && chmod 1777 /tmp/.ansible/tmp
+      raw: mkdir -p /var/tmp/.ansible/tmp && chmod 1777 /var/tmp/.ansible/tmp
 
     - name: Gathering facts
       setup:
