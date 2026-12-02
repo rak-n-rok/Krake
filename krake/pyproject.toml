@@ -26,7 +26,7 @@ dependencies = [
     "etcd3-py==0.1.*",
     "influxdb_client",
     "keystoneauth1==5.*",
-    "kubernetes!=36.0.0",
+    "kubernetes!=36.0.0,<37",
     "kubernetes-asyncio==22.*",
     "lark-parser==0.11.*",
     "marshmallow==3.*",

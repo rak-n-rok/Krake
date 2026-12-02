@@ -186,7 +186,7 @@ def test_mnist_application(k8s_clusters):
 
         # 9. Check minio, if the expected bucket exists and all the objects are included
         # in the main folder.
-        minio_client = Minio(
+        s3_client = Minio(
             "localhost:9000",
             access_key="rustfs-user",
             secret_key="rustfs-user-super-secret",
@@ -194,7 +194,7 @@ def test_mnist_application(k8s_clusters):
             secure=False,
         )
         assert (
-            minio_client.bucket_exists("krake-ci-bucket") is True
+            s3_client.bucket_exists("krake-ci-bucket") is True
         ), "The 'krake-ci-bucket' doesn't exist in this Minio instance."
 
         regex = re.compile(r"Accuracy:\s\d\d.\d\d\s%", re.MULTILINE)

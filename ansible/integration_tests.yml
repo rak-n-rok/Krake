@@ -58,11 +58,11 @@
           - "{{ git_dir }}/docker/im/docker-compose.yaml"
         state: present
 
-    # MinIO images on quay.io are no longer publicly pullable, we use RustFS now
+    # RustFS object storage setup (MinIO object storage is no longer publicly pullable, in the tests the minio python client library still is used)
     - name: Setup RustFS docker container
       docker_container:
         name: rustfs
-        image: rustfs/rustfs:1.0.6
+        image: "{{ rustfs_image }}"
         command: /data
         state: started
         pull: yes

@@ -66,7 +66,12 @@
           -o ControlPersist=no
 
     - name: Create shared Ansible temporary directory
-      raw: mkdir -p /var/tmp/.ansible/tmp && chmod 1777 /var/tmp/.ansible/tmp
+      ansible.builtin.file:
+        path: /var/tmp/.ansible/tmp
+        state: directory
+        mode: "1777"
+      vars:
+        ansible_remote_tmp: /tmp
   roles:
     - authorized-keys
   vars:
