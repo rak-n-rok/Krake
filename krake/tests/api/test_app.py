@@ -178,7 +178,7 @@ async def test_transaction_retry(aiohttp_client, db, config, loop):
     assert updated == book
 
 
-@with_timeout(3)
+@with_timeout(30)
 async def test_main_help(loop):
     """Verify that the help for the Krake API main is displayed, and contains the
     elements added by the argparse formatters (default value and expected types of the

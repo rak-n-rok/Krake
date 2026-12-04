@@ -37,7 +37,10 @@ from functools import partial, wraps
 from argparse import ArgumentParser
 from base64 import b64encode
 
-from OpenSSL import crypto
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from aiohttp import ClientError, ClientResponseError
 
 from keystoneauth1.identity.v3 import Password, ApplicationCredential
@@ -1070,25 +1073,31 @@ def make_csr(key_size=4096):
         (str, str): private key, certificate signing request (CSR)
 
     """
-    key = crypto.PKey()
-    key.generate_key(crypto.TYPE_RSA, key_size)
-
-    csr = crypto.X509Req()
+    key = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
 
     # Use "admin" for Common Name and "system:masters" for Organization to get
     # admin access to the cluster.
     #
     # @see https://docs.openstack.org/releasenotes/magnum/queens.html#relnotes-6-1-1-stable-queens-upgrade-notes # noqa
-    subject = csr.get_subject()
-    subject.organizationName = "system:masters"
-    subject.commonName = "admin"
-
-    csr.set_pubkey(key)
-    csr.sign(key, "sha256")
+    subject = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "system:masters"),
+            x509.NameAttribute(NameOID.COMMON_NAME, "admin"),
+        ]
+    )
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(subject)
+        .sign(key, hashes.SHA256())
+    )
 
     return (
-        crypto.dump_privatekey(crypto.FILETYPE_PEM, key).decode(),
-        crypto.dump_certificate_request(crypto.FILETYPE_PEM, csr).decode(),
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode(),
+        csr.public_bytes(serialization.Encoding.PEM).decode(),
     )
 
 

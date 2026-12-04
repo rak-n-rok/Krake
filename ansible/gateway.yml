@@ -88,6 +88,10 @@
             packages:
               - wireguard
               - ferm
+          register: apt_install
+          retries: 5
+          delay: 20
+          until: apt_install is succeeded
 
         - name: Check if wireguard private key was generated
           stat:

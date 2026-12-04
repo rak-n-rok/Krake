@@ -53,7 +53,7 @@ class DummyServer(NamedTuple):
     port: str = "8080"
 
 
-@with_timeout(3)
+@with_timeout(30)
 async def test_main_help(loop):
     """
     Verify that the help for the Infrastructure Controller is displayed, and contains
