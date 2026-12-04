@@ -60,17 +60,17 @@ all:
     minikube_clusters:
       hosts:
         minikube-cluster-1:
-          name: minikube1
+          hostname: minikube1
           network: krake-network
     k3s_clusters:
       hosts:
         k3s-cluster-1:
-          name: k3s1
+          hostname: k3s1
           network: krake-network
     microk8s_clusters:
       hosts:
         microk8s-cluster-1:
-          name: k8s1
+          hostname: k8s1
           network: krake-network
 
     krake_apps:

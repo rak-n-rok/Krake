@@ -12,15 +12,19 @@
         state: present
         executable: pip3
         extra_args: --user
+      register: test_deps
+      retries: 5
+      delay: 20
+      until: test_deps is succeeded
       environment:
-        PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+        PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
     # pytest and krakectl are installed locally in /home/krake/.local/bin which
     # isn't in the default PATH
     - name: Run smoke test for krake client
       command: "pytest {{ git_dir }}/{{ test_dir }}/test_krake_cli.py"
       environment:
-        PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+        PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 - name: Running smoke tests on minikube
@@ -44,15 +48,19 @@
             state: present
             executable: pip3
             extra_args: --user
+          register: test_deps
+          retries: 5
+          delay: 20
+          until: test_deps is succeeded
           environment:
-            PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
         # isn't in the default PATH
         - name: Run smoke test for Minikube
           command: "pytest {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
           environment:
-            PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
       when: groups['minikube_clusters'] is defined
 
@@ -80,8 +88,12 @@
             state: present
             executable: pip3
             extra_args: --user
+          register: test_deps
+          retries: 5
+          delay: 20
+          until: test_deps is succeeded
           environment:
-            PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
         # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
         # isn't in the default PATH
@@ -90,7 +102,7 @@
             cmd: "pytest -s {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
       rescue:
 
@@ -100,16 +112,16 @@
           tags:
             - always
 
-        - name: Debug failed task "{{ ansible_failed_task.args._raw_params }}"
+        - name: Debug failed task {{ ansible_failed_task.name }}
           debug:
-            msg: "{{ ansible_failed_result.stdout_lines}}"
+            msg: "{{ ansible_failed_result.stdout_lines | default(ansible_failed_result.msg | default(ansible_failed_result)) }}"
           tags:
             - always
 
         #In order to trigger a fail in the gitlab CI/CD pipeline
-        - name: Trigger fail for "{{ ansible_failed_task.args._raw_params }}"
+        - name: Trigger fail for {{ ansible_failed_task.name }}
           fail:
-            msg: "Task '{{ ansible_failed_task.args._raw_params }}' failed"
+            msg: "Task '{{ ansible_failed_task.name }}' failed"
           tags:
             - always
 
@@ -142,8 +154,12 @@
             state: present
             executable: pip3
             extra_args: --user
+          register: test_deps
+          retries: 5
+          delay: 20
+          until: test_deps is succeeded
           environment:
-            PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
         - name: Test micro k8s kubectl command
           command:
@@ -160,7 +176,7 @@
             cmd: "kubectl config view"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
         # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
         # isn't in the default PATH
@@ -169,7 +185,7 @@
             cmd: "pytest -s {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
       rescue:
 
@@ -179,16 +195,16 @@
           tags:
             - always
 
-        - name: Debug failed task "{{ ansible_failed_task.args._raw_params }}"
+        - name: Debug failed task {{ ansible_failed_task.name }}
           debug:
-            msg: "{{ ansible_failed_result.stdout_lines}}"
+            msg: "{{ ansible_failed_result.stdout_lines | default(ansible_failed_result.msg | default(ansible_failed_result)) }}"
           tags:
             - always
 
         #In order to trigger a fail in the gitlab CI/CD pipeline
-        - name: Trigger fail for "{{ ansible_failed_task.args._raw_params }}"
+        - name: Trigger fail for {{ ansible_failed_task.name }}
           fail:
-            msg: "Task '{{ ansible_failed_task.args._raw_params }}' failed"
+            msg: "Task '{{ ansible_failed_task.name }}' failed"
           tags:
             - always
 

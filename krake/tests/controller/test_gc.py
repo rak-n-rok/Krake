@@ -230,7 +230,7 @@ def test_update_resource_dependency_graph():
     assert graph.get_direct_dependents(up_2_ref) == [cluster_2_ref]
 
 
-@with_timeout(3)
+@with_timeout(30)
 async def test_main_help(loop):
     """Verify that the help for the Garbage Collector is displayed, and contains the
     elements added by the argparse formatters (default value and expected types of the

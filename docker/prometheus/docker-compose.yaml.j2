@@ -27,7 +27,8 @@ services:
       - {{ prometheus.port }}:{{ prometheus.port }}
 
   exporter:
-    image: exporter
+    image: krake-metrics-exporter:local
+    pull_policy: build
     container_name: {{ exporter.host }}
     tty: true
     restart: always

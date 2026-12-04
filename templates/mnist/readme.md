@@ -12,7 +12,7 @@ The example is especially useful to test
 since both situations appear in this application.
 If an application gets rescheduled due to a change in the cluster infrastructure, the
 shutdown hook is triggered, which stops the application and saves the current results
-into an external Minio bucket.
+into an external RustFS bucket.
 If the application finishes it's training, the complete hook is activated, which tells
 Krake that the application is done.
 

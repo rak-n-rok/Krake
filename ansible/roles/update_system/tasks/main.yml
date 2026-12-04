@@ -6,11 +6,19 @@
     update_cache: yes
     force_apt_get: yes
     cache_valid_time: 3600
+  register: apt_update
+  retries: 5
+  delay: 20
+  until: apt_update is succeeded
 
 - name: Upgrade all packages
   become: true
   apt:
     upgrade: dist
+  register: apt_upgrade
+  retries: 5
+  delay: 20
+  until: apt_upgrade is succeeded
 
 - name: Check if a reboot is needed
   become: true

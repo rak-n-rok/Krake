@@ -29,20 +29,16 @@
       vars:
         outputs: "{{ stack | stack_outputs }}"
         jump_host: "{{ hostvars[gateway].ansible_user }}@{{ hostvars[gateway].ansible_host }}"
-        jump_key_file: "{{ hostvars[gateway].ansible_ssh_private_key_file or '~/.ssh/id_rsa' }}"
+        jump_key_file: "{{ inventory_dir }}/../.ssh/id_rsa"
       update_host:
         hostname: "{{ inventory_hostname }}"
         ansible_host: "{{ outputs.private_ip }}"
         ansible_user: ubuntu
-        ansible_ssh_common_args: '
-          -o StrictHostKeyChecking=No
+        ansible_ssh_common_args: >-
+          -o StrictHostKeyChecking=no
           -o UserKnownHostsFile=/dev/null
-          -o ProxyCommand="ssh
-              -o StrictHostKeyChecking=No
-              -o UserKnownHostsFile=/dev/null
-              {% if jump_key_file %} -i {{ jump_key_file }} {% endif %}
-              -W %h:%p -q {{ jump_host }}"'
-        ansible_ssh_private_key_file: "{{ key_file }}"
+          -o ProxyCommand="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i {{ jump_key_file }} -W %h:%p {{ jump_host }}"
+        ansible_ssh_private_key_file: "{{ jump_key_file }}"
         ansible_python_interpreter: python3
         private_ip: "{{ outputs.private_ip }}"
         public_ip: "{{ outputs.public_ip | default(None) }}"
@@ -58,16 +54,29 @@
   become: yes
   tags:
     - setup
+  pre_tasks:
+    - name: Wait for Minikube VM to show up
+      wait_for_connection:
+        timeout: 600
+        connect_timeout: 15
+      vars:
+        ansible_ssh_args: >-
+          -C -o ServerAliveInterval=30
+          -o ControlMaster=no
+          -o ControlPersist=no
+
+    - name: Create shared Ansible temporary directory
+      ansible.builtin.file:
+        path: /var/tmp/.ansible/tmp
+        state: directory
+        mode: "1777"
+      vars:
+        ansible_remote_tmp: /tmp
   roles:
     - authorized-keys
   vars:
     authorized_user: ubuntu
   tasks:
-
-    - name: Wait for Minikube VM to show up
-      wait_for_connection:
-        timeout: 600
-        connect_timeout: 15
 
     - name: Gathering facts
       setup:
@@ -87,6 +96,10 @@
           - python3-pip
           - conntrack
           - docker.io
+      register: apt_install
+      retries: 5
+      delay: 20
+      until: apt_install is succeeded
 
     # FIXME: we shouldn't override the system wide pip and setuptools
     - name: Upgrade pip and setuptools to latest version
@@ -96,6 +109,10 @@
           - setuptools
       executable: pip3
       state: latest
+      register: pip_upgrade
+      retries: 5
+      delay: 20
+      until: pip_upgrade is succeeded
 
     # TODO: Remove once issue is resolved
     #   C&H infra currently suffers from "MTU bug" when typical value of 1500 causes connectivity
@@ -114,12 +131,12 @@
     - name: Add hostname to /etc/hosts
       lineinfile:
         path: /etc/hosts
-        line: "127.0.0.1 {{ name }}"
+        line: "127.0.0.1 {{ hostname }}"
 
     - name: Set the machine's hostname
       copy:
         dest: "/etc/hostname"
-        content: "{{ name }}"
+        content: "{{ hostname }}"
 
     # Inspired from https://stackoverflow.com/questions/37333305/ansible-create-a-user-with-sudo-privileges
     - name: Create 'wheel' group
@@ -155,12 +172,19 @@
         url: https://storage.googleapis.com/kubernetes-release/release/stable.txt
         return_content: yes
       register: kubectl_latest_version
+      retries: 5
+      delay: 20
+      until: kubectl_latest_version is succeeded
       when: kubectl_version == 'latest'
 
     - name: Get minikube and kubectl installation binaries
       vars:
         kubectl: "{{ kubectl_version if (kubectl_version != 'latest') else kubectl_latest_version.content | replace('\n', '') }}"
       get_url: url="{{ item.url }}" dest="{{ item.dest }}"
+      register: binary_download
+      retries: 5
+      delay: 20
+      until: binary_download is succeeded
       with_items:
         - url: "https://storage.googleapis.com/minikube/releases/{{ minikube_version }}/minikube-linux-amd64"
           dest: "{{ minikube_install_dir }}/minikube"
