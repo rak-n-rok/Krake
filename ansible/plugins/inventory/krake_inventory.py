@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ansible.errors import AnsibleParserError
 from ansible.plugins.inventory.yaml import InventoryModule as YAMLInventory
-from ansible.module_utils._text import to_native
+from ansible.module_utils.common.text.converters import to_native
 
 
 DOCUMENTATION = """

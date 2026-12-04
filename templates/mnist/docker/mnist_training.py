@@ -39,30 +39,30 @@ if minio_endpoint is None:
     ip = krake_shutdown_url.split(":")
     minio_endpoint = ip[1].strip("/") + ":9000"
 
-minio_user = os.getenv("MINIO_ROOT_USER")
-if minio_user is None:
-    minio_user = "minio-user"
+rustfs_access_key = os.getenv("RUSTFS_ACCESS_KEY")
+if rustfs_access_key is None:
+    rustfs_access_key = "rustfs-user"
 
-minio_pw = os.getenv("MINIO_ROOT_PASSWORD")
-if minio_pw is None:
-    minio_pw = "minio-user-super-secret"
+rustfs_secret_key = os.getenv("RUSTFS_SECRET_KEY")
+if rustfs_secret_key is None:
+    rustfs_secret_key = "rustfs-user-super-secret"
 
-minio_client = Minio(
+s3_client = Minio(
     minio_endpoint,
-    access_key=minio_user,
-    secret_key=minio_pw,
+    access_key=rustfs_access_key,
+    secret_key=rustfs_secret_key,
     # Hardcoded insecure (http) connection
     secure=False,
 )
 
-found = minio_client.bucket_exists(CI_BUCKET)
+found = s3_client.bucket_exists(CI_BUCKET)
 if not found:
-    minio_client.make_bucket(CI_BUCKET)
+    s3_client.make_bucket(CI_BUCKET)
 else:
     print(f"Bucket {CI_BUCKET} already exists")
 
 try:
-    minio_c.download_directory(minio_client,
+    minio_c.download_directory(s3_client,
                               directory_name="",
                               target_dir=local_filepath,
                               bucket_name=f"{CI_BUCKET}",
@@ -225,7 +225,7 @@ def summarize_performance(acc):
 
 
 # run the test harness for evaluating a model
-def run_test_harness(local_path, logger, minio_client):
+def run_test_harness(local_path, logger, s3_client):
     global final_fit, history, accuracy
 
     stop_thread = threading.Event()
@@ -236,7 +236,7 @@ def run_test_harness(local_path, logger, minio_client):
     trainX, testX = prep_pixels(trainX, testX)
 
     minio_thread = threading.Thread(name='minio', target=upload_data,
-                                    args=(local_path, minio_client, logger, stop_thread))
+                                    args=(local_path, s3_client, logger, stop_thread))
     multiprocessing.set_start_method("fork")
     training_process = multiprocessing.Process(target=evaluate_model,
                                                args=(trainX, trainY, testX, testY,
@@ -289,4 +289,4 @@ def run_test_harness(local_path, logger, minio_client):
 
 # entry point, run the test harness
 if __name__ == "__main__":
-    run_test_harness(local_path=local_filepath, logger=logger, minio_client=minio_client)
+    run_test_harness(local_path=local_filepath, logger=logger, s3_client=s3_client)

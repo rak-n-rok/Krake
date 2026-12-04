@@ -51,7 +51,7 @@ External storage
 ================
 
 Krake also has the possibility to use external storage solutions like buckets
-(e.g. Amazon S3, Minio) or other network accessible options.
+(e.g. S3, RustFS) or other network accessible options.
 This requires a user to also provide and have access to an external storage solution.
 
 The following figure demonstrates this principle.

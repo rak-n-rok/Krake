@@ -21,11 +21,12 @@ dynamic = ["version"]
 dependencies = [
     "aiohttp==3.*",
     "aiohttp-cors==0.7.*",
+    "cryptography",
     "deepdiff==6.2.*",
     "etcd3-py==0.1.*",
     "influxdb_client",
     "keystoneauth1==5.*",
-    "kubernetes",
+    "kubernetes!=36.0.0,<37",
     "kubernetes-asyncio==22.*",
     "lark>=1.1.9",
     "marshmallow==3.*",

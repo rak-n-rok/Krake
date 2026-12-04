@@ -321,7 +321,11 @@ e2e-provisioning:
   script:
     # Create SSH keys for to use during the whole pipeline
     - mkdir .ssh/
-    - openstack keypair delete my_runner_key_$CI_PIPELINE_ID || true
+    - |
+      key="my_runner_key_$CI_PIPELINE_ID"
+      if openstack keypair show "$key" >/dev/null 2>&1; then
+        openstack keypair delete "$key"
+      fi
     - openstack keypair create my_runner_key_$CI_PIPELINE_ID > .ssh/id_rsa
     - chmod 600 .ssh/id_rsa
 
@@ -337,7 +341,7 @@ e2e-provisioning:
     # - ansible-playbook  ansible/site.yml
     - ansible-playbook  ansible/network.yml
     - ansible-playbook  ansible/gateway.yml
-    - ansible-playbook  ansible/microk8s_cluster.yml
+    - ansible-playbook  ansible/k3s_cluster.yml
     - ansible-playbook  ansible/krake.yml
     - ansible-playbook  ansible/krake_handle_certs.yml
 
@@ -416,7 +420,11 @@ e2e-cleanup:
   script:
     - echo "Run script to clean up OpenStack infrastructure"
     # Delete the runner SSH keys
-    - openstack keypair delete my_runner_key_$CI_PIPELINE_ID || true
+    - |
+      key="my_runner_key_$CI_PIPELINE_ID"
+      if openstack keypair show "$key" >/dev/null 2>&1; then
+        openstack keypair delete "$key"
+      fi
     # Configure host-CI template with the CI Pipeline ID
     - sed -i "s/\$CI_PIPELINE_ID/$CI_PIPELINE_ID/g" ansible/hosts-CI
     #################################

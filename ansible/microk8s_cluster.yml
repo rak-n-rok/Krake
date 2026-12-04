@@ -26,20 +26,16 @@
       vars:
         outputs: "{{ stack | stack_outputs }}"
         jump_host: "{{ hostvars[gateway].ansible_user }}@{{ hostvars[gateway].ansible_host }}"
-        jump_key_file: "{{ hostvars[gateway].ansible_ssh_private_key_file or '~/.ssh/id_rsa' }}"
+        jump_key_file: "{{ inventory_dir }}/../.ssh/id_rsa"
       update_host:
         hostname: "{{ inventory_hostname }}"
         ansible_host: "{{ outputs.private_ip }}"
         ansible_user: ubuntu
-        ansible_ssh_common_args: '
-          -o StrictHostKeyChecking=No
+        ansible_ssh_common_args: >-
+          -o StrictHostKeyChecking=no
           -o UserKnownHostsFile=/dev/null
-          -o ProxyCommand="ssh
-              -o StrictHostKeyChecking=No
-              -o UserKnownHostsFile=/dev/null
-              {% if jump_key_file %} -i {{ jump_key_file }} {% endif %}
-              -W %h:%p -q {{ jump_host }}"'
-        ansible_ssh_private_key_file: "{{ key_file }}"
+          -o ProxyCommand="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i {{ jump_key_file }} -W %h:%p {{ jump_host }}"
+        ansible_ssh_private_key_file: "{{ jump_key_file }}"
         ansible_python_interpreter: python3
         private_ip: "{{ outputs.private_ip }}"
         public_ip: "{{ outputs.public_ip | default(None) }}"
@@ -52,17 +48,30 @@
   become: yes
   tags:
     - setup
-  roles:
-    - authorized-keys
-  vars:
-    authorized_user: ubuntu
-  tasks:
-
+  pre_tasks:
     - name: Wait for microk8s VM to show up
       ansible.builtin.wait_for_connection:
         timeout: 600
         connect_timeout: 15
         delay: 10
+      vars:
+        ansible_ssh_args: >-
+          -C -o ServerAliveInterval=30
+          -o ControlMaster=no
+          -o ControlPersist=no
+
+    - name: Create shared Ansible temporary directory
+      ansible.builtin.file:
+        path: /var/tmp/.ansible/tmp
+        state: directory
+        mode: "1777"
+      vars:
+        ansible_remote_tmp: /tmp
+  roles:
+    - authorized-keys
+  vars:
+    authorized_user: ubuntu
+  tasks:
 
     - name: Gathering facts
       setup:
@@ -78,6 +87,10 @@
       vars:
         packages:
           - python3-pip
+      register: apt_install
+      retries: 5
+      delay: 20
+      until: apt_install is succeeded
 
     # FIXME: we shouldn't override the system wide pip and setuptools
     - name: Upgrade pip and setuptools to latest version
@@ -87,6 +100,10 @@
           - setuptools
         executable: pip3
         state: latest
+      register: pip_upgrade
+      retries: 5
+      delay: 20
+      until: pip_upgrade is succeeded
 
     # Inspired from https://stackoverflow.com/questions/37333305/ansible-create-a-user-with-sudo-privileges
     - name: Create 'wheel' group
@@ -130,6 +147,10 @@
         name: microk8s
         classic: true
         channel: "{{ microk8s_version }}"
+      register: snap_install
+      retries: 5
+      delay: 30
+      until: snap_install is succeeded
 
     - name: Add microk8s group to the ubuntu user
       become: true

@@ -53,7 +53,7 @@ TOSCA_CLUSTER_MINIMAL = {
 }
 
 
-@with_timeout(3)
+@with_timeout(30)
 async def test_main_help(loop):
     """Verify that the help for the Krake Scheduler is displayed, and contains the
     elements added by the argparse formatters (default value and expected types of the

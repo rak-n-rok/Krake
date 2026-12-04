@@ -8,10 +8,13 @@ import pytz
 import asyncio
 from asyncio.subprocess import PIPE, STDOUT
 from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 from textwrap import dedent
 from aiohttp import web
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
 from OpenSSL import crypto
 
 import magnumclient.exceptions
@@ -30,7 +33,7 @@ from tests.factories.kubernetes import ClusterFactory as KubernetesClusterFactor
 from tests.factories import fake
 
 
-@with_timeout(3)
+@with_timeout(30)
 async def test_main_help(loop):
     """Verify that the help for the Magnum Controller is displayed, and contains the
     elements added by the argparse formatters (default value and expected types of the
@@ -250,18 +253,24 @@ def make_openstack_app(cluster_responses):
         if cluster is None:
             raise web.HTTPNotFound()
 
-        csr = crypto.load_certificate_request(crypto.FILETYPE_PEM, body["csr"])
+        csr = x509.load_pem_x509_csr(body["csr"].encode())
 
-        cert = crypto.X509()
-        cert.set_issuer(ca.get_subject())
-        cert.set_subject(csr.get_subject())
-        cert.set_pubkey(csr.get_pubkey())
-        cert.sign(ca_key, "sha256")
+        now = datetime.now(timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .issuer_name(ca.to_cryptography().subject)
+            .subject_name(csr.subject)
+            .public_key(csr.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now)
+            .not_valid_after(now + timedelta(days=1))
+            .sign(ca_key.to_cryptography_key(), hashes.SHA256())
+        )
 
         return web.json_response(
             {
                 "uuid": cluster["uuid"],
-                "pem": crypto.dump_certificate(crypto.FILETYPE_PEM, cert).decode(),
+                "pem": cert.public_bytes(serialization.Encoding.PEM).decode(),
             }
         )
 

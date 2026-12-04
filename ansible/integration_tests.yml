@@ -58,11 +58,12 @@
           - "{{ git_dir }}/docker/im/docker-compose.yaml"
         state: present
 
-    - name: Setup Minio docker container
+    # RustFS object storage setup (MinIO object storage is no longer publicly pullable, in the tests the minio python client library still is used)
+    - name: Setup RustFS docker container
       docker_container:
-        name: minio
-        image: quay.io/minio/minio
-        command: server /data
+        name: rustfs
+        image: "{{ rustfs_image }}"
+        command: /data
         state: started
         pull: yes
         container_default_behavior: compatibility
@@ -72,8 +73,10 @@
         volumes:
         - /data
         env:
-          MINIO_ROOT_USER: "minio-user"
-          MINIO_ROOT_PASSWORD: "minio-user-super-secret"
+          RUSTFS_ACCESS_KEY: "rustfs-user"
+          RUSTFS_SECRET_KEY: "rustfs-user-super-secret"
+          RUSTFS_ADDRESS: ":9000"
+          RUSTFS_VOLUMES: "/data"
 
     - name: Bootstrap etcd database with the test-specific resources
       shell : >
@@ -95,7 +98,7 @@
   environment:
     # pytest and krakectl are installed locally in /home/krake/.local/bin which isn't in the
     # default PATH
-    PATH: "{{ ansible_env.PATH }}:{{ ansible_env.HOME }}/.local/bin"
+    PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     PYTEST_TIMEOUT: 1000
     # Overrides default listen host (localhost) in the `httpserver` pytest fixture to
     # the IP from which the Krake host is accessible externally.
@@ -129,6 +132,10 @@
             state: present
             executable: pip3
             extra_args: --user
+          register: test_deps
+          retries: 5
+          delay: 20
+          until: test_deps is succeeded
           tags:
             - always
             - krake_im
@@ -189,7 +196,7 @@
             - name: Check if two k8s clusters have been defined
               assert:
                 that:
-                  - "{{k8s_clusters | length}} == 2"
+                  - k8s_clusters | length == 2
                   - k8s_clusters[0] is defined
                   - k8s_clusters[1] is defined
 
@@ -250,16 +257,16 @@
           tags:
             - always
 
-        - name: Debug failed task '{{ ansible_failed_task.args._raw_params }}'
+        - name: Debug failed task {{ ansible_failed_task.name }}
           debug:
-            msg: "{{ ansible_failed_result.stdout_lines}}"
+            msg: "{{ ansible_failed_result.stdout_lines | default(ansible_failed_result.msg | default(ansible_failed_result)) }}"
           tags:
             - always
 
         #In order to trigger a fail in the gitlab CI/CD pipeline
-        - name: Trigger fail for '{{ ansible_failed_task.args._raw_params }}'
+        - name: Trigger fail for {{ ansible_failed_task.name }}
           fail:
-            msg: "Task '{{ ansible_failed_task.args._raw_params }}' failed"
+            msg: "Task '{{ ansible_failed_task.name }}' failed"
           tags:
             - always
 
