@@ -16,7 +16,7 @@ from krake.api.database import revision, TransactionError
 from krake.data import Key
 from krake.data.config import AuthenticationConfiguration, TlsServerConfiguration
 from krake.data.serializable import Serializable
-from krake.test_utils import with_timeout
+from krake.test_utils import run_process_entry_point, with_timeout
 
 from tests.factories.core import RoleFactory, RoleBindingFactory
 
@@ -32,14 +32,14 @@ def test_main(config, tmp_path):
 
     file_path = tmp_path / "test.txt"
 
-    def wrapper(configuration):
-        sys.stdout = open(file_path, "w")
-        main(configuration)
-
-    # Start the process and let it time to initialize
-    process = multiprocessing.Process(target=wrapper, args=(config,))
+    # spawn avoids os.fork() from the multi-threaded pytest process
+    process = multiprocessing.get_context("spawn").Process(
+        target=run_process_entry_point,
+        args=(main, config),
+        kwargs={"stdout_path": file_path},
+    )
     process.start()
-    time.sleep(2)
+    time.sleep(5)
 
     # Stop and wait for the process to finish
     process.terminate()
