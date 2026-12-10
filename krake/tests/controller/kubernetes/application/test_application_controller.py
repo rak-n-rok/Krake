@@ -45,7 +45,12 @@ from krake.controller.kubernetes.hooks import (
     generate_default_observer_schema,
 )
 from krake.client import Client
-from krake.test_utils import server_endpoint, with_timeout, serialize_k8s_object
+from krake.test_utils import (
+    run_process_entry_point,
+    serialize_k8s_object,
+    server_endpoint,
+    with_timeout,
+)
 from krake import utils
 from tests.controller.kubernetes.test_tosca import (
     create_tosca_from_resources,
@@ -165,15 +170,14 @@ def test_main(kube_app_config, log_to_file_config):
     kube_app_config.api_endpoint = "http://my-krake-api:1234"
     kube_app_config.log = log_config
 
-    def wrapper(configuration):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        main(configuration)
-
-    # Start the process and let it time to initialize
-    process = multiprocessing.Process(target=wrapper, args=(kube_app_config,))
+    # spawn avoids os.fork() from the multi-threaded pytest process
+    process = multiprocessing.get_context("spawn").Process(
+        target=run_process_entry_point,
+        args=(main, kube_app_config),
+        kwargs={"new_event_loop": True},
+    )
     process.start()
-    time.sleep(2)
+    time.sleep(5)
 
     # Stop and wait for the process to finish
     process.terminate()

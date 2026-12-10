@@ -23,7 +23,7 @@ from krake.controller.infrastructure.infrastructure import (
     InfrastructureController,
 )
 from krake.data.infrastructure import InfrastructureProviderRef
-from krake.test_utils import server_endpoint, with_timeout
+from krake.test_utils import run_process_entry_point, server_endpoint, with_timeout
 from krake.data.core import resource_ref, ReasonCode, ResourceRef
 from krake.data.kubernetes import Cluster, ClusterState
 from krake.controller.infrastructure.__main__ import main
@@ -96,15 +96,14 @@ def test_main(infrastructure_config, log_to_file_config):
     infrastructure_config.api_endpoint = "http://my-krake-api:1234"
     infrastructure_config.log = log_config
 
-    def wrapper(configuration):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        main(configuration)
-
-    # Start the process and let it time to initialize
-    process = multiprocessing.Process(target=wrapper, args=(infrastructure_config,))
+    # spawn avoids os.fork() from the multi-threaded pytest process
+    process = multiprocessing.get_context("spawn").Process(
+        target=run_process_entry_point,
+        args=(main, infrastructure_config),
+        kwargs={"new_event_loop": True},
+    )
     process.start()
-    time.sleep(2)
+    time.sleep(5)
 
     # Stop and wait for the process to finish
     process.terminate()

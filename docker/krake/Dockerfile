@@ -42,7 +42,7 @@ RUN mkdir -p /etc/krake && krake_generate_config --dst /etc/krake /tmp/config/*.
 
 # Install the pinned requirements, which must match the python version of the
 # base image, into the virtualenv
-COPY ./requirements/requirements-py310.txt /tmp/requirements.txt
+COPY ./requirements/requirements-py312.txt /tmp/requirements.txt
 RUN pip install --no-deps -r /tmp/requirements.txt
 
 # Copy krake sources

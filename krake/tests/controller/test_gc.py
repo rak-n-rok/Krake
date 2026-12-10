@@ -28,7 +28,7 @@ from tests.factories.fake import fake
 from tests.factories.kubernetes import ApplicationFactory, ClusterFactory
 from tests.factories.openstack import ProjectFactory
 from krake.data.serializable import Serializable
-from krake.test_utils import server_endpoint, with_timeout
+from krake.test_utils import run_process_entry_point, server_endpoint, with_timeout
 from tests.factories.openstack import MagnumClusterFactory
 
 
@@ -271,15 +271,14 @@ def test_main(gc_config, log_to_file_config):
     gc_config.api_endpoint = "http://my-krake-api:1234"
     gc_config.log = log_config
 
-    def wrapper(configuration):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        main(configuration)
-
-    # Start the process and let it time to initialize
-    process = multiprocessing.Process(target=wrapper, args=(gc_config,))
+    # spawn avoids os.fork() from the multi-threaded pytest process
+    process = multiprocessing.get_context("spawn").Process(
+        target=run_process_entry_point,
+        args=(main, gc_config),
+        kwargs={"new_event_loop": True},
+    )
     process.start()
-    time.sleep(2)
+    time.sleep(5)
 
     # Stop and wait for the process to finish
     process.terminate()

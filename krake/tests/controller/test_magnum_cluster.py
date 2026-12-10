@@ -22,7 +22,7 @@ import magnumclient.exceptions
 from krake.api.app import create_app
 from krake.api.middlewares import error_log
 from krake.client import Client
-from krake.test_utils import server_endpoint, with_timeout
+from krake.test_utils import run_process_entry_point, server_endpoint, with_timeout
 from krake.data.core import resource_ref, ReasonCode
 from krake.data.openstack import MagnumCluster, MagnumClusterState
 from krake.data.kubernetes import Cluster
@@ -74,15 +74,14 @@ def test_main(magnum_config, log_to_file_config):
     magnum_config.api_endpoint = "http://my-krake-api:1234"
     magnum_config.log = log_config
 
-    def wrapper(configuration):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        main(configuration)
-
-    # Start the process and let it time to initialize
-    process = multiprocessing.Process(target=wrapper, args=(magnum_config,))
+    # spawn avoids os.fork() from the multi-threaded pytest process
+    process = multiprocessing.get_context("spawn").Process(
+        target=run_process_entry_point,
+        args=(main, magnum_config),
+        kwargs={"new_event_loop": True},
+    )
     process.start()
-    time.sleep(2)
+    time.sleep(5)
 
     # Stop and wait for the process to finish
     process.terminate()
