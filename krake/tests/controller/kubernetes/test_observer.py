@@ -1868,7 +1868,6 @@ async def test_create_kubernetes_cluster_observer(aiohttp_server, config, loop, 
         ("Unknown", False),
     ],
 )
-@pytest.mark.asyncio
 async def test_create_kubernetes_cluster_observer_ready(
     aiohttp_server, config, ready, pressure, db, loop
 ):

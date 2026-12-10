@@ -28,7 +28,6 @@ attrs==23.2.0
     #   aiohttp
     #   cmd2
     #   jsonschema
-    #   pytest
     #   referencing
 autopage==0.5.2
     # via cliff
@@ -54,8 +53,6 @@ charset-normalizer==3.3.2
     # via requests
 click==8.1.7
     # via flask
-click-default-group==1.2.4
-    # via towncrier
 cliff==4.5.0
     # via
     #   osc-lib
@@ -68,6 +65,7 @@ cryptography==42.0.2
     # via
     #   etcd3-py
     #   keystone
+    #   krake (krake/pyproject.toml)
     #   openstacksdk
     #   pyopenssl
     #   pysaml2
@@ -134,8 +132,6 @@ greenlet==3.0.3
     #   eventlet
     #   oslo-service
     #   sqlalchemy
-incremental==22.10.0
-    # via towncrier
 idna==3.6
     # via
     #   etcd3-py
@@ -184,7 +180,7 @@ kubernetes==29.0.0
     # via krake (krake/pyproject.toml)
 kubernetes-asyncio==22.6.5
     # via krake (krake/pyproject.toml)
-lark-parser==0.11.3
+lark==1.3.1
     # via krake (krake/pyproject.toml)
 mako==1.3.2
     # via alembic
@@ -229,14 +225,12 @@ oauthlib==3.2.2
     #   requests-oauthlib
 openstacksdk==2.1.0
     # via
-    #   os-client-config
     #   osc-lib
+    #   python-magnumclient
 ordered-set==4.1.0
     # via deepdiff
 orjson==3.9.13
     # via deepdiff
-os-client-config==2.1.0
-    # via python-magnumclient
 os-service-types==1.7.0
     # via
     #   keystoneauth1
@@ -363,7 +357,7 @@ paste==3.7.1
     # via oslo-service
 pastedeploy==3.1.0
     # via oslo-service
-pbr==6.0.0
+pbr==7.1.3
     # via
     #   fixtures
     #   keystone
@@ -405,8 +399,6 @@ prometheus-client==0.7.1
     #   krake (krake/pyproject.toml)
     #   oslo-metrics
     #   prometheus-async
-py==1.11.0
-    # via pytest
 pyasn1==0.5.1
     # via
     #   pyasn1-modules
@@ -438,14 +430,14 @@ pysaml2==7.3.1
     # via
     #   -c constraints.txt
     #   keystone
-pytest==6.2.5
+pytest==8.1.2
     # via
     #   krake (krake/pyproject.toml)
     #   pytest-aiohttp
     #   pytest-cov
 pytest-aiohttp==0.3.0
     # via krake (krake/pyproject.toml)
-pytest-cov==3.0.0
+pytest-cov==5.0.0
     # via krake (krake/pyproject.toml)
 pytest-httpserver==1.0.8
     # via krake (krake/pyproject.toml)
@@ -453,17 +445,17 @@ python-dateutil==2.8.2
     # via
     #   faker
     #   influxdb-client
+    #   krakectl (krakectl/pyproject.toml)
     #   kubernetes
     #   kubernetes-asyncio
     #   oslo-log
     #   pysaml2
-    #   krakectl (krakectl/pyproject.toml)
     #   tosca-parser
 python-keystoneclient==5.3.0
     # via
     #   keystone
     #   keystonemiddleware
-python-magnumclient==3.7.0
+python-magnumclient==5.0.0 ; python_version >= "3.11"
     # via krake (krake/pyproject.toml)
 pytz==2024.1
     # via
@@ -478,6 +470,7 @@ pyyaml==6.0.1
     # via
     #   cliff
     #   krake (krake/pyproject.toml)
+    #   krakectl (krakectl/pyproject.toml)
     #   kubernetes
     #   kubernetes-asyncio
     #   openstacksdk
@@ -485,7 +478,6 @@ pyyaml==6.0.1
     #   oslo-messaging
     #   oslo-policy
     #   oslo-utils
-    #   krakectl (krakectl/pyproject.toml)
     #   tosca-parser
 reactivex==4.0.4
     # via influxdb-client
@@ -501,6 +493,7 @@ requests==2.31.0
     #   keystoneauth1
     #   keystonemiddleware
     #   krake (krake/pyproject.toml)
+    #   krakectl (krakectl/pyproject.toml)
     #   kubernetes
     #   oslo-config
     #   oslo-policy
@@ -509,7 +502,6 @@ requests==2.31.0
     #   python-keystoneclient
     #   python-magnumclient
     #   requests-oauthlib
-    #   krakectl (krakectl/pyproject.toml)
     #   tosca-parser
 requests-oauthlib==1.3.1
     # via kubernetes
@@ -541,7 +533,6 @@ six==1.16.0
     # via
     #   etcd3-py
     #   flask-restful
-    #   keystoneauth1
     #   kubernetes
     #   kubernetes-asyncio
     #   paste
@@ -588,17 +579,12 @@ testtools==2.7.1
     # via testscenarios
 texttable==1.7.0
     # via krakectl (krakectl/pyproject.toml)
-toml==0.10.2
-    # via pytest
-tomli==2.0.1
-    # via towncrier
 tosca-parser==2.6.0
-    # via krake (krake/pyproject.toml)
-towncrier==23.6.0
     # via krake (krake/pyproject.toml)
 typing-extensions==4.12.0
     # via
     #   alembic
+    #   keystoneauth1
     #   reactivex
 tzdata==2023.4
     # via

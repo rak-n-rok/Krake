@@ -33,7 +33,12 @@ from krake.data.openstack import (
     ProjectState,
     Project,
 )
-from krake.test_utils import server_endpoint, make_prometheus, with_timeout
+from krake.test_utils import (
+    make_prometheus,
+    run_process_entry_point,
+    server_endpoint,
+    with_timeout,
+)
 
 from tests.factories import fake
 from tests.factories.core import (
@@ -95,15 +100,14 @@ def test_main(scheduler_config, log_to_file_config):
     scheduler_config.api_endpoint = "http://my-krake-api:1234"
     scheduler_config.log = log_config
 
-    def wrapper(configuration):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        main(configuration)
-
-    # Start the process and let it time to initialize
-    process = multiprocessing.Process(target=wrapper, args=(scheduler_config,))
+    # spawn avoids os.fork() from the multi-threaded pytest process
+    process = multiprocessing.get_context("spawn").Process(
+        target=run_process_entry_point,
+        args=(main, scheduler_config),
+        kwargs={"new_event_loop": True},
+    )
     process.start()
-    time.sleep(2)
+    time.sleep(5)
 
     # Stop and wait for the process to finish
     process.terminate()

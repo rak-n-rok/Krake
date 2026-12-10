@@ -1,8 +1,9 @@
 """Some utilities for testing Krake components"""
 
 import asyncio
-import re
 import json
+import re
+import sys
 
 from itertools import cycle, count
 from functools import wraps
@@ -379,6 +380,32 @@ class HandlerDeactivator(object):
 
     def __exit__(self, *exc):
         listen.registry[self.hook].append(self.handler)
+
+
+def run_process_entry_point(
+    entry_point, configuration, stdout_path=None, new_event_loop=False
+):
+    """Run a service entry point inside a spawned child process.
+
+    The caller starts this function with ``multiprocessing.get_context("spawn")``.
+    ``entry_point`` must be a module-level function so the child interpreter can
+    import it.
+
+    Args:
+        entry_point (callable): Service ``main`` function.
+        configuration: Configuration object passed to ``entry_point``.
+        stdout_path (os.PathLike, optional): Redirect stdout to this file before
+            calling ``entry_point``.
+        new_event_loop (bool): If true, install a fresh event loop before
+            calling ``entry_point``.
+
+    """
+    if stdout_path is not None:
+        sys.stdout = open(stdout_path, "w")
+    if new_event_loop:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    entry_point(configuration)
 
 
 def get_first_container(deployment):

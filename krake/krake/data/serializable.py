@@ -220,6 +220,56 @@ _native_to_marshmallow = {
     date: fields.Date,
 }
 
+# Constructor arguments of marshmallow.fields.Field. Every other key is field
+# metadata (help text, readonly, immutable, subresource, doc, ...) and is passed
+# in the ``metadata`` argument.
+_MARSHMALLOW_FIELD_OPTIONS = frozenset(
+    {
+        "validate",
+        "required",
+        "allow_none",
+        "load_only",
+        "dump_only",
+        "load_default",
+        "dump_default",
+        "data_key",
+        "attribute",
+        "error_messages",
+    }
+)
+
+
+def marshmallow_field_kwargs(options):
+    """Build keyword arguments for a marshmallow field.
+
+    Names listed in ``_MARSHMALLOW_FIELD_OPTIONS`` stay constructor arguments.
+    Every other key is collected into the field's ``metadata``. A ``missing``
+    value is used as ``load_default`` when ``load_default`` is not set.
+
+    Args:
+        options (dict): Mixed field constructor arguments and custom metadata.
+
+    Returns:
+        dict: Keyword arguments for a marshmallow field constructor.
+
+    """
+    options = dict(options)
+    if "missing" in options and "load_default" not in options:
+        options["load_default"] = options.pop("missing")
+    else:
+        options.pop("missing", None)
+
+    kwargs = {}
+    extra = {}
+    for key, value in options.items():
+        if key in _MARSHMALLOW_FIELD_OPTIONS:
+            kwargs[key] = value
+        else:
+            extra[key] = value
+    if extra:
+        kwargs["metadata"] = extra
+    return kwargs
+
 
 def field_for_schema(type_, default=dataclasses.MISSING, **metadata):
     """Create a corresponding :class:`marshmallow.fields.Field` for the passed
@@ -238,9 +288,12 @@ def field_for_schema(type_, default=dataclasses.MISSING, **metadata):
 
     Args:
         type_ (type): Type of the field
-        default (optional): Default value of the field
-        **metadata (dict): Any additional keyword argument that will be passed
-            to the field
+        default (optional): Default value of the field. Passed to marshmallow
+            as ``load_default``.
+        **metadata (dict): Field constructor options (``validate``, ``required``,
+            ``load_default``, ...) and custom metadata (``help``, ``readonly``,
+            ``immutable``, ``subresource``, ...). Custom keys are stored on the
+            marshmallow field's ``metadata``.
 
     Returns:
         marshmallow.fields.Field: Serialization field for the passed type
@@ -255,21 +308,23 @@ def field_for_schema(type_, default=dataclasses.MISSING, **metadata):
 
     # Keyword arguments for the marshmallow field
     if default is not dataclasses.MISSING:
-        metadata.setdefault("missing", default)
+        metadata.setdefault("load_default", default)
 
     # If no default value is given in the class definition,
     # it means this field needs to be given
-    if metadata.get("missing", missing) is missing:
+    if metadata.get("load_default", missing) is missing:
         metadata.setdefault("required", True)
 
+    field_kwargs = marshmallow_field_kwargs(metadata)
+
     if hasattr(type_, "Schema"):
-        return fields.Nested(type_.Schema, **metadata)
+        return fields.Nested(type_.Schema, **field_kwargs)
 
     if hasattr(type_, "Field"):
-        return type_.Field(**metadata)
+        return type_.Field(**field_kwargs)
 
     if type_ in _native_to_marshmallow:
-        return _native_to_marshmallow[type_](**metadata)
+        return _native_to_marshmallow[type_](**field_kwargs)
 
     if is_qualified_generic(type_):
         if is_generic_subtype(type_, typing.Union):
@@ -283,20 +338,20 @@ def field_for_schema(type_, default=dataclasses.MISSING, **metadata):
             #   u = Union(fields=[fields.Integer(), fields.String()])
             #   type(u.deserialize('0'))  # -> int
             # See https://github.com/adamboche/python-marshmallow-union#warning
-            return UnionField(_fields_union, **metadata)
+            return UnionField(_fields_union, **field_kwargs)
 
         if is_generic_subtype(type_, typing.List):
             inner_type = type_.__args__[0]
             inner_serializer = field_for_schema(inner_type)
-            return fields.List(inner_serializer, **metadata)
+            return fields.List(inner_serializer, **field_kwargs)
 
         if is_generic_subtype(type_, typing.Dict):
             keys_field = field_for_schema(type_.__args__[0])
             values_field = field_for_schema(type_.__args__[1])
-            return fields.Dict(keys=keys_field, values=values_field, **metadata)
+            return fields.Dict(keys=keys_field, values=values_field, **field_kwargs)
 
     elif isinstance(type_, type) and issubclass(type_, Enum):
-        return EnumField(type_, **metadata)
+        return EnumField(type_, **field_kwargs)
 
     raise NotImplementedError(f"No serializer found for {type_!r}")
 

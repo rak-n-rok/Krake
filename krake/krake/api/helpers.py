@@ -9,7 +9,7 @@ from functools import wraps
 from aiohttp import web
 from aiohttp.web_exceptions import HTTPException
 
-from krake.data.serializable import Serializable
+from krake.data.serializable import Serializable, marshmallow_field_kwargs
 from krake.data.kubernetes import ApplicationState
 from marshmallow import ValidationError, fields, missing, post_dump
 from marshmallow.validate import Range
@@ -362,7 +362,7 @@ class QueryFlag(fields.Field):
     """
 
     def __init__(self, **metadata):
-        super().__init__(load_only=True, **metadata)
+        super().__init__(load_only=True, **marshmallow_field_kwargs(metadata))
 
     def deserialize(self, value, attr=None, data=None, **kwargs):
         if value is missing:
@@ -380,12 +380,14 @@ class ListQuery(object):
 
     query = {
         "heartbeat": fields.Integer(
-            missing=None,
-            doc=(
-                "Number of seconds after which the server sends a heartbeat in "
-                "form of an empty newline. Passing 0 disables the heartbeat. "
-                "Default: 10 seconds"
-            ),
+            load_default=None,
+            metadata={
+                "doc": (
+                    "Number of seconds after which the server sends a heartbeat in "
+                    "form of an empty newline. Passing 0 disables the heartbeat. "
+                    "Default: 10 seconds"
+                )
+            },
             validate=Range(min=0),
         ),
         "watch": QueryFlag(
