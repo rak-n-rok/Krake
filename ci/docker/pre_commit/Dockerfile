@@ -2,7 +2,12 @@ ARG PYTHON_VER=3.15
 
 FROM python:${PYTHON_VER}-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends git gcc \
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN if [ -f /var/lib/dpkg/statoverride ]; then \
+      sed -i '/messagebus/d' /var/lib/dpkg/statoverride; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends git gcc \
     && rm -rf /var/lib/apt/lists/*
 
 RUN /usr/local/bin/python3 -m venv /opt/venv \
