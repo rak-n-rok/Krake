@@ -10,7 +10,6 @@ RUN if [ -f /var/lib/dpkg/statoverride ]; then \
     && apt-get update && apt-get install -y --no-install-recommends git gcc \
     && rm -rf /var/lib/apt/lists/*
 
-RUN /usr/local/bin/python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir pre-commit
+RUN /usr/local/bin/pip install --no-cache-dir pre-commit
 
-ENV PATH="/opt/venv/bin:/usr/local/bin:/usr/bin:${PATH}"
+ENV PATH="/usr/local/bin:/usr/bin:${PATH}"
