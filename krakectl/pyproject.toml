@@ -9,7 +9,7 @@ authors = [
     {name = "Krake Development Team", email = "krake@cloudandheat.com"},
 ]
 description = "Command line interface for Krake"
-requires-python = ">=3.8"
+requires-python = ">=3.15"
 license = {text = "Apache-2.0"}
 dependencies = [
     "python-dateutil==2.*",

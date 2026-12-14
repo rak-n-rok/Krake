@@ -9,7 +9,7 @@ authors = [
 ]
 description = ""
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.15"
 license = {text = "Apache-2.0"}
 dynamic = ["version"]
 # Only add direct dependencies here and use the most abstract version
@@ -33,14 +33,13 @@ dependencies = [
     "marshmallow-enum",
     "marshmallow-union",
     "pyOpenSSL",
-    "python-magnumclient>=3,<4; python_version < '3.11'",
-    "python-magnumclient>=5; python_version >= '3.11'",
+    "python-magnumclient>=5",
     "PyYAML==6.*",
     "requests<=2.31.0",
     "semantic-version>=2.10",
     "tosca-parser==2.6.*",
     "webargs==8.*",
-    "yarl==1.9.*",
+    "yarl==1.*",
 ]
 
 [tool.setuptools.packages.find]
