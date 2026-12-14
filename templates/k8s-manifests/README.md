@@ -7,7 +7,7 @@ For more detailed usage guidelines, explanations, and examples, please refer to 
 
 This quickstart requires you to have the following software components installed on your workstation:
 
-- Python > 3.8.x
+- Python >= 3.15
 - kubectl
 - Minimum required Kubernetes cluster version 1.24 and higher, such as Minikube, AKS or GKE
 
