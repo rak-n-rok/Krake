@@ -1094,6 +1094,7 @@ async def prometheus_exporter(loop, aiohttp_server):
     """
     metric_name = "heat_demand_zone_1"
     interval = 1  # refresh metric value interval[s]
+    metric_key = web.AppKey("metric", asyncio.Task)
 
     registry = CollectorRegistry(auto_describe=True)
 
@@ -1104,12 +1105,12 @@ async def prometheus_exporter(loop, aiohttp_server):
             await asyncio.sleep(interval)
 
     async def start_metric(app):
-        app["metric"] = loop.create_task(heat_demand_metric())
+        app[metric_key] = loop.create_task(heat_demand_metric())
 
     async def cleanup_metric(app):
-        app["metric"].cancel()
+        app[metric_key].cancel()
         try:
-            await app["metric"]
+            await app[metric_key]
         except asyncio.CancelledError:
             pass
 

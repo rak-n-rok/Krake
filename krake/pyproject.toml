@@ -60,7 +60,6 @@ krake_bootstrap_db = "krake.tools.bootstrap_db:cli"
 test = [
     "factory-boy==2.*",
     "keystone==20.*",
-    "mock==4.*",
     "prometheus-async==19.*",
     "prometheus-client==0.7.*",
     "pytest>=7.4",

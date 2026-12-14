@@ -201,8 +201,6 @@ marshmallow-enum==1.5.1
     # via krake (krake/pyproject.toml)
 marshmallow-union==0.1.15.post1
     # via krake (krake/pyproject.toml)
-mock==4.0.3
-    # via krake (krake/pyproject.toml)
 msgpack==1.2.4
     # via
     #   keystone

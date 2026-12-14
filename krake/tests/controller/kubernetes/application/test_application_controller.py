@@ -5,7 +5,7 @@ import time
 from contextlib import suppress
 from copy import deepcopy
 
-import mock
+from unittest import mock
 import pytest
 from aiohttp import web, ClientConnectorError
 from asyncio.subprocess import PIPE, STDOUT
