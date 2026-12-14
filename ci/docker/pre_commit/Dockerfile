@@ -1,4 +1,6 @@
-FROM python:3.11-slim
+ARG PYTHON_VER=3.15
+
+FROM python:${PYTHON_VER}-slim
 
 RUN apt update &&  \
     apt install -y --no-install-recommends git gcc python3-dev &&  \

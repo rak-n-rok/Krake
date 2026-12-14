@@ -40,11 +40,11 @@ build-ci-image-pre-commit:
     - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$(echo -n ${CI_REGISTRY_USER}:${CI_REGISTRY_PASSWORD} | base64)\"}}}" > /kaniko/.docker/config.json
     - /kaniko/executor
       --context "${CI_PROJECT_DIR}"
-      --build-arg PYTHON_VER=3.12
+      --build-arg PYTHON_VER=3.15
       --dockerfile "./ci/docker/test_image/Dockerfile"
-      --destination "registry.gitlab.com/alasca.cloud/krake/krake/test_image:3.12"
+      --destination "registry.gitlab.com/alasca.cloud/krake/krake/test_image:3.15"
     - /kaniko/executor
       --context "${CI_PROJECT_DIR}"
-      --build-arg PYTHON_VER=3.12
+      --build-arg PYTHON_VER=3.15
       --dockerfile "./ci/docker/pre_commit/Dockerfile"
       --destination "registry.gitlab.com/alasca.cloud/krake/krake/pre_commit_image:latest"

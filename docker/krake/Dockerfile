@@ -20,7 +20,7 @@
 #
 # Note: The UID of the "krake" user inside the image can be set with the argument "krake_uid".
 
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 
 FROM base as builder
 
@@ -42,7 +42,7 @@ RUN mkdir -p /etc/krake && krake_generate_config --dst /etc/krake /tmp/config/*.
 
 # Install the pinned requirements, which must match the python version of the
 # base image, into the virtualenv
-COPY ./requirements/requirements-py312.txt /tmp/requirements.txt
+COPY ./requirements/requirements-py315.txt /tmp/requirements.txt
 RUN pip install --no-deps -r /tmp/requirements.txt
 
 # Copy krake sources
