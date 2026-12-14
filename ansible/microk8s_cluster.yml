@@ -79,6 +79,9 @@
     - import_role:
         name: update_system
 
+    - import_role:
+        name: python
+
     - name: Install system packages
       apt:
         update_cache: yes

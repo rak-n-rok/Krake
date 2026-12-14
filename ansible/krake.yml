@@ -78,6 +78,9 @@
     - import_role:
         name: update_system
 
+    - import_role:
+        name: python
+
     - name: Install system packages
       apt:
         update_cache: yes
@@ -248,6 +251,8 @@
     - authorized-keys
   vars:
     git_dir: /home/krake/git/krake
+    # Virtual environment of the required Python release for krakectl and the tests
+    venv_dir: /home/krake/venv
     repo_dir: "{{ playbook_dir }}/.."
     # Directory on the VM for the bind mount, to store the configuration files of Krake
     configuration_dir: /etc/krake
@@ -550,8 +555,22 @@
             - pip
           pip:
             name: "{{ git_dir }}/krakectl"
-            executable: pip3
-            extra_args: --user --editable
+            virtualenv: "{{ venv_dir }}"
+            virtualenv_command: "python{{ krake_python_version }} -m venv"
+            extra_args: --editable
+
+        # The command is expected in the PATH of the krake user, for example by
+        # the integration tests.
+        - name: Create directory for user commands
+          file:
+            path: /home/krake/.local/bin
+            state: directory
+
+        - name: Link krakectl into the PATH of the krake user
+          file:
+            src: "{{ venv_dir }}/bin/krakectl"
+            dest: /home/krake/.local/bin/krakectl
+            state: link
 
         - name: Create krakectl configuration file
           script: >

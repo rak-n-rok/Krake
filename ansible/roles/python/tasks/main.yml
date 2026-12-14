@@ -1,0 +1,42 @@
+# krakectl and the rak tests require a newer Python release than the one shipped
+# with the operating system of the VMs. The required release is installed from
+# the deadsnakes PPA next to the system interpreter, which is left untouched
+# (it is still used by Ansible itself).
+- name: Install requirements for managing APT repositories
+  become: true
+  apt:
+    update_cache: yes
+    state: present
+    name:
+      - python3-debian
+  register: python_apt_requirements
+  retries: 5
+  delay: 20
+  until: python_apt_requirements is succeeded
+
+- name: Add the deadsnakes PPA
+  become: true
+  deb822_repository:
+    name: deadsnakes
+    types: deb
+    uris: https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu
+    suites: "{{ ansible_distribution_release }}"
+    components: main
+    signed_by: https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF23C5A6CF475977595C89F51BA6932366A755776
+  register: python_ppa
+  retries: 5
+  delay: 20
+  until: python_ppa is succeeded
+
+- name: Install Python {{ krake_python_version }}
+  become: true
+  apt:
+    update_cache: yes
+    state: present
+    name:
+      - "python{{ krake_python_version }}"
+      - "python{{ krake_python_version }}-venv"
+  register: python_install
+  retries: 5
+  delay: 20
+  until: python_install is succeeded

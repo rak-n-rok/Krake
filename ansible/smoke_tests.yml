@@ -4,33 +4,35 @@
   hosts: krake_apps
   vars:
     git_dir: /home/krake/git/krake
+    venv_dir: /home/krake/venv
     test_dir: rak/functionals
   tasks:
     - name: Install Tests dependencies
       pip:
         name: "{{ git_dir }}/rak/[test]"
         state: present
-        executable: pip3
-        extra_args: --user
+        virtualenv: "{{ venv_dir }}"
+        virtualenv_command: "python{{ krake_python_version }} -m venv"
       register: test_deps
       retries: 5
       delay: 20
       until: test_deps is succeeded
       environment:
-        PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        PATH: "{{ venv_dir }}/bin:/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-    # pytest and krakectl are installed locally in /home/krake/.local/bin which
-    # isn't in the default PATH
+    # pytest is installed in the virtual environment and krakectl is linked into
+    # /home/krake/.local/bin, which both aren't in the default PATH
     - name: Run smoke test for krake client
       command: "pytest {{ git_dir }}/{{ test_dir }}/test_krake_cli.py"
       environment:
-        PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        PATH: "{{ venv_dir }}/bin:/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 - name: Running smoke tests on minikube
   hosts: minikube_clusters
   vars:
     home_dir: /home/ubuntu
+    venv_dir: "{{ home_dir }}/venv"
     test_dir: rak/functionals
   tasks:
 
@@ -46,21 +48,21 @@
           pip:
             name: "{{ home_dir }}/rak/[test]"
             state: present
-            executable: pip3
-            extra_args: --user
+            virtualenv: "{{ venv_dir }}"
+            virtualenv_command: "python{{ krake_python_version }} -m venv"
           register: test_deps
           retries: 5
           delay: 20
           until: test_deps is succeeded
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            PATH: "{{ venv_dir }}/bin:{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-        # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
-        # isn't in the default PATH
+        # pytest is installed in the virtual environment which isn't in the default
+        # PATH
         - name: Run smoke test for Minikube
           command: "pytest {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            PATH: "{{ venv_dir }}/bin:{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
       when: groups['minikube_clusters'] is defined
 
@@ -69,6 +71,7 @@
   hosts: k3s_clusters
   vars:
     home_dir: /home/ubuntu
+    venv_dir: "{{ home_dir }}/venv"
     test_dir: rak/functionals
   tasks:
 
@@ -86,23 +89,23 @@
           pip:
             name: "{{ home_dir }}/rak/[test]"
             state: present
-            executable: pip3
-            extra_args: --user
+            virtualenv: "{{ venv_dir }}"
+            virtualenv_command: "python{{ krake_python_version }} -m venv"
           register: test_deps
           retries: 5
           delay: 20
           until: test_deps is succeeded
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            PATH: "{{ venv_dir }}/bin:{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-        # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
-        # isn't in the default PATH
+        # pytest is installed in the virtual environment which isn't in the default
+        # PATH
         - name: Run smoke test for k3s
           command:
             cmd: "pytest -s {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            PATH: "{{ venv_dir }}/bin:{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
       rescue:
 
@@ -133,6 +136,7 @@
   become_user: ubuntu
   vars:
     home_dir: /home/ubuntu
+    venv_dir: "{{ home_dir }}/venv"
     test_dir: rak/functionals
   tags:
     - smoke_microk8s
@@ -152,14 +156,14 @@
           pip:
             name: "{{ home_dir }}/rak/[test]"
             state: present
-            executable: pip3
-            extra_args: --user
+            virtualenv: "{{ venv_dir }}"
+            virtualenv_command: "python{{ krake_python_version }} -m venv"
           register: test_deps
           retries: 5
           delay: 20
           until: test_deps is succeeded
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+            PATH: "{{ venv_dir }}/bin:{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
         - name: Test micro k8s kubectl command
           command:
@@ -176,16 +180,16 @@
             cmd: "kubectl config view"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+            PATH: "{{ venv_dir }}/bin:{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
-        # pytest and krakectl are installed locally in /home/ubuntu/.local/bin which
-        # isn't in the default PATH
+        # pytest is installed in the virtual environment which isn't in the default
+        # PATH
         - name: Run smoke test for microk8s
           command:
             cmd: "pytest -s {{ home_dir }}/{{ test_dir }}/test_kubectl_cli.py"
             chdir: "{{ home_dir }}/{{ test_dir }}"
           environment:
-            PATH: "{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+            PATH: "{{ venv_dir }}/bin:{{ home_dir }}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
 
       rescue:
 

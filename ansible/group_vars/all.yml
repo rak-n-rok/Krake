@@ -1,2 +1,6 @@
 etc_dir: "{{ playbook_dir }}/.etc"
 use_config_drive: true
+
+# Python release required by krakectl and the rak tests. It is installed on the
+# VMs next to the Python release of the operating system (see the "python" role).
+krake_python_version: "3.15"
