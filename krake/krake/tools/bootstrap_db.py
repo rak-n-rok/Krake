@@ -383,7 +383,7 @@ def main(src_files, db_host, db_port, force):
             return None.
 
     """
-    loop = asyncio.get_event_loop()
+    loop = utils.get_event_loop()
     try:
         result = loop.run_until_complete(
             process_resources(src_files, db_host, db_port, force)

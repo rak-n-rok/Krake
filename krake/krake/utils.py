@@ -18,6 +18,32 @@ class KrakeArgumentFormatter(ArgumentDefaultsHelpFormatter, MetavarTypeHelpForma
     """
 
 
+def get_event_loop():
+    """Return the event loop for this thread, creating it if none is set.
+
+    Since Python 3.14, :func:`asyncio.get_event_loop` raises
+    :class:`RuntimeError` when the thread has no current loop. Krake starts
+    its loop from synchronous code and relies on a loop being created on
+    demand.
+
+    Returns:
+        asyncio.AbstractEventLoop: the running loop, the loop already set for
+        this thread or a newly created one.
+
+    """
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+
+    try:
+        return asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
+
+
 def camel_to_snake_case(name):
     """Converts camelCase to the snake_case
 
