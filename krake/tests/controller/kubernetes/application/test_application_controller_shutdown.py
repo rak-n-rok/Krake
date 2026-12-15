@@ -3,7 +3,7 @@ import asyncio
 from copy import deepcopy
 from typing import List
 from aiohttp import ClientResponseError
-from mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from krake.controller.kubernetes.application.application import (

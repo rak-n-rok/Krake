@@ -1,0 +1,11 @@
+# Python environment for krakectl and the rak tests.
+# Ansible's pip module runs with this interpreter and imports packaging.
+- name: Create the virtual environment
+  ansible.builtin.command:
+    cmd: "python{{ krake_python_version }} -m venv {{ venv_dir }}"
+    creates: "{{ venv_dir }}/bin/python"
+
+- name: Install packaging into the virtual environment
+  ansible.builtin.command:
+    cmd: "{{ venv_dir }}/bin/pip install packaging"
+    creates: "{{ venv_dir }}/lib/python{{ krake_python_version }}/site-packages/packaging/__init__.py"

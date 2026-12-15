@@ -1,6 +1,6 @@
 # Dockerfile for assembling the ansible images used in the ci pipeline
 
-FROM python:3.12
+FROM python:3.15
 
 RUN apt-get update && apt-get upgrade -y
 

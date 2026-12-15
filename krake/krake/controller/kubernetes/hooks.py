@@ -11,7 +11,7 @@ from base64 import b64encode
 from collections import defaultdict
 from contextlib import suppress
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from functools import reduce
 from operator import getitem
 from enum import Enum, auto
@@ -21,6 +21,10 @@ from typing import NamedTuple
 
 import yarl
 from aiohttp import ClientConnectorError
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from krake.controller import Observer
 from krake.controller.kubernetes.client import KubernetesClient, InvalidManifestError
@@ -1146,37 +1150,67 @@ def generate_certificate(config):
 
     """
     with open(config.intermediate_src, "rb") as f:
-        intermediate_src = crypto.load_certificate(crypto.FILETYPE_PEM, f.read())
+        intermediate_cert = x509.load_pem_x509_certificate(f.read())
     with open(config.intermediate_key_src, "rb") as f:
-        intermediate_key_src = crypto.load_privatekey(crypto.FILETYPE_PEM, f.read())
+        intermediate_key = serialization.load_pem_private_key(f.read(), password=None)
 
-    client_cert = crypto.X509()
+    client_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
-    # Set general information
-    client_cert.set_version(3)
-    client_cert.set_serial_number(random.randint(50000000000000, 100000000000000))
+    # Use the subject of the intermediate certificate with the hook user as
+    # common name.
+    attributes = [
+        attribute
+        for attribute in intermediate_cert.subject
+        if attribute.oid != NameOID.COMMON_NAME
+    ]
+    attributes.append(x509.NameAttribute(NameOID.COMMON_NAME, config.hook_user))
+
     # If not set before, TLS will not accept to use this certificate in UTC cases, as
     # the server time may be earlier.
-    time_offset = utc_difference() * -1
-    client_cert.gmtime_adj_notBefore(time_offset)
-    client_cert.gmtime_adj_notAfter(1 * 365 * 24 * 60 * 60)
+    now = datetime.now(timezone.utc)
+    not_valid_before = now - timedelta(seconds=utc_difference())
+    not_valid_after = now + timedelta(days=365)
 
-    # Set issuer and subject
-    intermediate_subject = intermediate_src.get_subject()
-    client_cert.set_issuer(intermediate_subject)
-    client_subj = crypto.X509Name(intermediate_subject)
-    client_subj.CN = config.hook_user
-    client_cert.set_subject(client_subj)
+    # The authority key identifier is required by the strict X.509 verification
+    # (``ssl.VERIFY_X509_STRICT``), which is part of the default SSL context
+    # since Python 3.13.
+    try:
+        subject_key_identifier = intermediate_cert.extensions.get_extension_for_class(
+            x509.SubjectKeyIdentifier
+        )
+    except x509.ExtensionNotFound:
+        authority_key_identifier = x509.AuthorityKeyIdentifier.from_issuer_public_key(
+            intermediate_cert.public_key()
+        )
+    else:
+        authority_key_identifier = (
+            x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(
+                subject_key_identifier.value
+            )
+        )
 
-    # Create and set the private key
-    client_key = crypto.PKey()
-    client_key.generate_key(crypto.TYPE_RSA, 2048)
-    client_cert.set_pubkey(client_key)
+    client_cert = (
+        x509.CertificateBuilder()
+        .serial_number(random.randint(50000000000000, 100000000000000))
+        .issuer_name(intermediate_cert.subject)
+        .subject_name(x509.Name(attributes))
+        .not_valid_before(not_valid_before)
+        .not_valid_after(not_valid_after)
+        .public_key(client_key.public_key())
+        .add_extension(authority_key_identifier, critical=False)
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(client_key.public_key()),
+            critical=False,
+        )
+        .sign(intermediate_key, hashes.SHA256())
+    )
 
-    client_cert.sign(intermediate_key_src, "sha256")
-
-    cert_dump = crypto.dump_certificate(crypto.FILETYPE_PEM, client_cert).decode()
-    key_dump = crypto.dump_privatekey(crypto.FILETYPE_PEM, client_key).decode()
+    cert_dump = client_cert.public_bytes(serialization.Encoding.PEM).decode()
+    key_dump = client_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
     return CertificatePair(cert=cert_dump, key=key_dump)
 
 
@@ -1912,8 +1946,8 @@ class Hook(object):
         """
         ca_certs_pem = ""
         for ca_cert in ca_certs:
-            x509 = crypto.load_certificate(crypto.FILETYPE_ASN1, ca_cert)
-            ca_certs_pem += crypto.dump_certificate(crypto.FILETYPE_PEM, x509).decode()
+            cert = crypto.load_certificate(crypto.FILETYPE_ASN1, ca_cert)
+            ca_certs_pem += crypto.dump_certificate(crypto.FILETYPE_PEM, cert).decode()
 
         # Add the intermediate certificate into the chain
         with open(intermediate_src, "r") as f:

@@ -1,6 +1,8 @@
-ARG PYTHON_VER=3.12
+ARG PYTHON_VER=3.15
 
-FROM python:${PYTHON_VER}-slim
+# Debian 12 (bookworm) is required: the openjdk-17-jre-headless package used
+# by Kafka and ksqlDB is not available in Debian 13 (trixie).
+FROM python:${PYTHON_VER}-slim-bookworm
 
 ARG ETCD_VER=3.3.13
 ARG PROMETHEUS_VER=2.12.0

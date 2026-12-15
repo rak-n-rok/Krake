@@ -94,6 +94,7 @@ parser.add_argument(
 
 if __name__ == "__main__":
     args = parser.parse_args()
-    loop = asyncio.get_event_loop()
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     loop.create_task(exporter(args.host, args.port, args.zones))
     loop.run_forever()

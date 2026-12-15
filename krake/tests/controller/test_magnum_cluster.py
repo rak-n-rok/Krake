@@ -2,7 +2,6 @@ import logging
 import multiprocessing
 import time
 
-import sys
 import pytest
 import pytz
 import asyncio
@@ -53,12 +52,8 @@ async def test_main_help(loop):
         "default:",  # Present if the default value of the arguments are displayed
         "str",  # Present if the type of the arguments are displayed
         "int",
+        "options:",
     ]
-    # Because python3.10 argparse version changed 'optional arguments:' to 'options:'
-    if sys.version_info < (3, 10):
-        to_check.append("optional arguments:")
-    else:
-        to_check.append("options:")
 
     for expression in to_check:
         assert expression in output
