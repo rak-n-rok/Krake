@@ -28,6 +28,7 @@ test = [
     "pytest>=7.4",
     "pytest-httpserver==1.*",
     "pytest-timeout",
+    "PyYAML==6.*",
     "Werkzeug==2.1.*",
     "yarl==1.*",
 ]
