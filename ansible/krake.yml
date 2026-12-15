@@ -549,14 +549,24 @@
             owner: krake
             group: krake
 
+        - name: Prepare the virtual environment
+          ansible.builtin.include_tasks:
+            file: tasks/prepare_venv.yml
+            apply:
+              tags:
+                - synchronize
+                - pip
+          tags:
+            - synchronize
+            - pip
+
         - name: Install krakectl
           tags:
             - synchronize
             - pip
           pip:
             name: "{{ git_dir }}/krakectl"
-            virtualenv: "{{ venv_dir }}"
-            virtualenv_command: "python{{ krake_python_version }} -m venv"
+            executable: "{{ venv_dir }}/bin/pip"
             extra_args: --editable
 
         # The command is expected in the PATH of the krake user, for example by

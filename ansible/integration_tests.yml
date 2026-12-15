@@ -127,12 +127,24 @@
           tags:
             - krake_with_clusters
 
+        - name: Prepare the virtual environment
+          ansible.builtin.include_tasks:
+            file: tasks/prepare_venv.yml
+            apply:
+              tags:
+                - always
+                - krake_im
+                - krake_with_clusters
+          tags:
+            - always
+            - krake_im
+            - krake_with_clusters
+
         - name: Install Tests dependencies
           pip:
             name: "{{ git_dir }}/rak/[test]"
             state: present
-            virtualenv: "{{ venv_dir }}"
-            virtualenv_command: "python{{ krake_python_version }} -m venv"
+            executable: "{{ venv_dir }}/bin/pip"
           register: test_deps
           retries: 5
           delay: 20

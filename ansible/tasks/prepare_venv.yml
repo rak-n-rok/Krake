@@ -1,0 +1,7 @@
+# Create the virtual environment with the required Python release. The pip
+# module is pointed at this environment's pip executable and keeps running on
+# the system interpreter, which already provides the packaging library.
+- name: Create the virtual environment
+  ansible.builtin.command:
+    cmd: "python{{ krake_python_version }} -m venv {{ venv_dir }}"
+    creates: "{{ venv_dir }}/bin/python"

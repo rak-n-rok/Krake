@@ -7,12 +7,14 @@
     venv_dir: /home/krake/venv
     test_dir: rak/functionals
   tasks:
+    - name: Prepare the virtual environment
+      ansible.builtin.include_tasks: tasks/prepare_venv.yml
+
     - name: Install Tests dependencies
       pip:
         name: "{{ git_dir }}/rak/[test]"
         state: present
-        virtualenv: "{{ venv_dir }}"
-        virtualenv_command: "python{{ krake_python_version }} -m venv"
+        executable: "{{ venv_dir }}/bin/pip"
       register: test_deps
       retries: 5
       delay: 20
@@ -44,12 +46,14 @@
             src: "{{ playbook_dir }}/../rak/"
             dest: "{{ home_dir }}/rak/"
 
+        - name: Prepare the virtual environment
+          ansible.builtin.include_tasks: tasks/prepare_venv.yml
+
         - name: Install Tests dependencies
           pip:
             name: "{{ home_dir }}/rak/[test]"
             state: present
-            virtualenv: "{{ venv_dir }}"
-            virtualenv_command: "python{{ krake_python_version }} -m venv"
+            executable: "{{ venv_dir }}/bin/pip"
           register: test_deps
           retries: 5
           delay: 20
@@ -85,12 +89,14 @@
           tags:
             - upload_rak
 
+        - name: Prepare the virtual environment
+          ansible.builtin.include_tasks: tasks/prepare_venv.yml
+
         - name: Install Tests dependencies
           pip:
             name: "{{ home_dir }}/rak/[test]"
             state: present
-            virtualenv: "{{ venv_dir }}"
-            virtualenv_command: "python{{ krake_python_version }} -m venv"
+            executable: "{{ venv_dir }}/bin/pip"
           register: test_deps
           retries: 5
           delay: 20
@@ -152,12 +158,14 @@
           tags:
             - upload_rak
 
+        - name: Prepare the virtual environment
+          ansible.builtin.include_tasks: tasks/prepare_venv.yml
+
         - name: Install Tests dependencies
           pip:
             name: "{{ home_dir }}/rak/[test]"
             state: present
-            virtualenv: "{{ venv_dir }}"
-            virtualenv_command: "python{{ krake_python_version }} -m venv"
+            executable: "{{ venv_dir }}/bin/pip"
           register: test_deps
           retries: 5
           delay: 20
