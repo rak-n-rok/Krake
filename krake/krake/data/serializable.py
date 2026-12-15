@@ -2,7 +2,6 @@
 JSON-serializable and JSON-deserializable.
 """
 
-import sys
 import dataclasses
 from enum import Enum
 from datetime import datetime, date
@@ -66,7 +65,7 @@ def is_generic(cls):
         bool: True if the passed type annotation is a generic.
 
     """
-    return _is_generic(cls)
+    return is_base_generic(cls) or typing.get_origin(cls) is not None
 
 
 def is_base_generic(cls):
@@ -80,7 +79,12 @@ def is_base_generic(cls):
         bool: True if the passed type annotation is a generic base.
 
     """
-    return _is_base_generic(cls)
+    # Special forms without arguments have no origin: ``Union`` is a class,
+    # ``Optional`` or ``ClassVar`` are instances of a private typing class.
+    if cls is typing.Union or isinstance(cls, typing._SpecialForm):
+        return True
+
+    return typing.get_origin(cls) is not None and not typing.get_args(cls)
 
 
 def is_qualified_generic(cls):
@@ -102,12 +106,9 @@ def is_generic_subtype(cls, base):
 
     If the base is a qualified generic, e.g. ``List[int]``, it is checked if
     the types are equal.
-    If the base or cls does not have the attribute `__origin__`, e.g. Union, Optional,
-    it is checked, if the type of base or cls is equal to the opponent. This is done
-    for every possible case.
-    If the base and cls have the attribute `__origin__`, e.g. :class:`list`
-    for :class:`typing.List`, it is checked if the class is equal to the
-    original type of the generic base class.
+    Otherwise the unsubscripted types are compared, e.g. :class:`list` for
+    both ``List`` and ``List[int]``, or ``Union`` for both ``Union`` and
+    ``Union[int, str]``.
 
     Args:
         cls: Generic type
@@ -121,93 +122,15 @@ def is_generic_subtype(cls, base):
     if is_qualified_generic(base):
         return cls == base
 
-    if not has_origin(cls) and not has_origin(base):
-        return cls == base
-
-    if not has_origin(cls):
-        return cls == _get_origin(base)
-
-    if not has_origin(base):
-        return _get_origin(cls) == base
-
     return _get_origin(cls) == _get_origin(base)
 
 
-def has_origin(cls):
-    return hasattr(cls, "__origin__")
-
-
-if sys.version_info >= (3, 9):
-
-    def _is_generic(cls):
-        if hasattr(cls, "__origin__"):
-            return cls.__origin__ is not None
-
-        return isinstance(cls, typing._SpecialForm)
-
-    def _is_base_generic(cls):
-        if hasattr(cls, "__args__"):
-            return False
-
-        if not hasattr(cls, "__origin__"):
-            if not isinstance(cls, typing._SpecialForm):
-                return False
-
-        return True
-
-    def _get_origin(cls):
-        return cls.__origin__
-
-elif sys.version_info >= (3, 7):
-
-    def _is_generic(cls):
-        if isinstance(cls, typing._GenericAlias):
-            return True
-
-        if isinstance(cls, typing._SpecialForm):
-            return cls not in {typing.Any}
-
-        return False
-
-    def _is_base_generic(cls):
-        if isinstance(cls, typing._GenericAlias):
-            if cls.__origin__ == typing.Generic:
-                return False
-
-            if isinstance(cls, typing._VariadicGenericAlias):
-                return True
-
-            return len(cls.__parameters__) > 0
-
-        if isinstance(cls, typing._SpecialForm):
-            return cls._name in {"ClassVar", "Union", "Optional"}
-
-        return False
-
-    def _get_origin(cls):
-        return cls.__origin__
-
-else:  # Python 3.6
-
-    def _is_generic(cls):
-        if isinstance(
-            cls, (typing.GenericMeta, typing._Union, typing._Optional, typing._ClassVar)
-        ):
-            return True
-
-        return False
-
-    def _is_base_generic(cls):
-        if isinstance(cls, (typing.GenericMeta, typing._Union)):
-            return cls.__args__ in {None, ()}
-
-        if isinstance(cls, typing._Optional):
-            return True
-
-        return False
-
-    def _get_origin(cls):
-        return cls.__extra__
+def _get_origin(cls):
+    """Return the unsubscripted type of a generic, e.g. :class:`list` for
+    ``List[int]``. Types without an origin, e.g. ``Union``, are returned as is.
+    """
+    origin = typing.get_origin(cls)
+    return cls if origin is None else origin
 
 
 _native_to_marshmallow = {

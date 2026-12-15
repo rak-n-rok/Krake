@@ -24,7 +24,7 @@ specifications:
    ``pip-compile`` to derive them from abstract requirements.
 
 Dependencies of ``krake``, ``krakectl`` and ``rak`` Packages
--------------------------------------------------------
+------------------------------------------------------------
 
 The following files in the source tree are related to the dependencies
 of the ``krake``, ``krakectl`` and ``rak`` packages:
@@ -34,11 +34,8 @@ of the ``krake``, ``krakectl`` and ``rak`` packages:
    krake/
    ├── constraints.txt
    ├── requirements/
-   │   ├── requirements-py311-test.txt
-   │   ├── requirements-py311.txt
-   │   ...
-   │   ├── requirements-py38-test.txt
-   │   └── requirements-py38.txt
+   │   ├── requirements-py315-test.txt
+   │   └── requirements-py315.txt
    ├── krake/
    │   └── pyproject.toml
    ├── rak/
@@ -66,22 +63,21 @@ Concrete Requirements (``requirements/*.txt``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For reproducible testing and installations of the ``krake`` and ``krakectl``
-combination, we have several sets of concrete requirements in the
-``requirements/`` directory (two for each Python release that we
-currently test in the CI):
+combination, we have two sets of concrete requirements in the
+``requirements/`` directory. Krake supports exactly one Python release
+(currently Python 3.15), which is part of the file names:
 
--  ``requirements/requirements-pyXY.txt`` without the ``test`` extras
--  ``requirements/requirements-pyXY-test.txt`` with the ``test`` extras
+-  ``requirements/requirements-py315.txt`` without the ``test`` extras
+-  ``requirements/requirements-py315-test.txt`` with the ``test`` extras
 
 These can be used to exactly recreate a Python environment in a fresh
-virtualenv, for example an environment with Python 3.12 and ``test``
-extras:
+virtualenv, for example an environment with the ``test`` extras:
 
 .. code:: shell
 
-   python3.12 -m venv .venv && source .venv/bin/activate
+   python3.15 -m venv .venv && source .venv/bin/activate
    pip install --upgrade pip setuptools
-   pip install --no-deps -r requirements/requirements-py310-test.txt
+   pip install --no-deps -r requirements/requirements-py315-test.txt
    pip install --no-deps -e './krake[test]' -e './krakectl[test]'
    pip check
 
@@ -97,31 +93,31 @@ Regenerating Concrete Requirements
 
 If you have modified the abstract dependencies in
 ``krake/pyproject.toml`` or ``krakectl/pyproject.toml``, you should
-regenerate the pinned dependencies with
+regenerate the pinned dependencies with pip-compile_ (part of the
+``pip-tools`` package). The commands have to be executed with the
+supported Python release from the root directory of the repository:
 
 .. code:: shell
 
-   tox run -m requirements
+   pip install pip-tools
+   pip-compile --constraint=constraints.txt --no-strip-extras \
+       --output-file=requirements/requirements-py315.txt \
+       krake/pyproject.toml krakectl/pyproject.toml
+   pip-compile --constraint=constraints.txt --no-strip-extras --extra=test \
+       --output-file=requirements/requirements-py315-test.txt \
+       krake/pyproject.toml krakectl/pyproject.toml
 
 By default and intentionally, the current pinned versions are not
-updated (“bumped”). This can be triggered by passing an extra argument:
-
-.. code:: shell
-
-   tox run -m requirements -- --upgrade
+updated (“bumped”). This can be triggered by passing the additional
+``--upgrade`` switch to update all packages, or
+``--upgrade-package <name>`` to update a single package.
 
 .. note::
 
-   The above ``tox`` call requires the respective ``pythonX.Y``
-   interpreters to be installed, for example from the `deadsnakes
-   PPA`_ for Ubuntu or via pyenv_.
-
-.. note::
-
-   Distinct requirements files per Python release are necessary because
-   the transitive dependencies will be different. For example, older
-   Python releases often require some backported modules which can be
-   incompatible with newer releases.
+   The concrete requirements depend on the Python release, because the
+   available versions and the transitive dependencies of the packages
+   differ between releases. If the supported Python release changes, the
+   files have to be renamed and regenerated with the new interpreter.
 
 
 Dependencies for Tools Used in CI
@@ -147,21 +143,18 @@ The ``requirements*.in`` files contain the abstract requirements. For
 each abstract requirement file there is only one concrete requirements
 file (``requirements*.txt``). It is generated for the Python release
 provided by the image which was configured for the CI job (we use
-``python:3.12`` at the time of writing).
+``python:3.15`` at the time of writing).
 
 If any of the ``requirements*.in`` files were modified, the concrete
 requirements can be regenerated with
 
 .. code:: shell
 
-   tox run -m tool-requirements
+   pip-compile --no-strip-extras --output-file=ci/requirements_lint.txt ci/requirements_lint.in
+   pip-compile --no-strip-extras --output-file=ci/requirements_coverage.txt ci/requirements_coverage.in
+   pip-compile --no-strip-extras --output-file=docs/requirements.txt docs/requirements.in
 
-To bump the versions, use the additional ``--upgrade`` switch as
-follows:
-
-.. code:: shell
-
-   tox run -m tool-requirements -- --upgrade
+To bump the versions, use the additional ``--upgrade`` switch.
 
 Current Limitations
 -------------------
@@ -170,5 +163,4 @@ The end-to-end (e2e) test pipeline does not yet consistently use
 concrete requirements.
 
 
-.. _deadsnakes PPA: https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa
-.. _pyenv: https://github.com/pyenv/pyenv
+.. _pip-compile: https://pip-tools.readthedocs.io/

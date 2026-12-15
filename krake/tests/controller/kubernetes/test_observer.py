@@ -8,7 +8,7 @@ from aiohttp import web, ClientConnectorError
 from copy import deepcopy
 
 from aiohttp.client_reqrep import ConnectionKey
-from mock import mock
+from unittest import mock
 
 from krake.controller.kubernetes.hooks import client as k8s_client_hooks
 from krake.api.app import create_app

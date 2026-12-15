@@ -32,8 +32,10 @@ Example:
 import json
 from typing import NamedTuple
 from enum import Enum, auto
+from aiohttp import ClientResponse
 from etcd3 import Txn
-from etcd3.aio_client import AioClient
+from etcd3.aio_client import AioClient, ModelizedStreamResponse
+from etcd3.errors import get_client_error
 from semantic_version import Version
 import requests
 
@@ -106,10 +108,39 @@ class Event(NamedTuple):
     rev: Revision
 
 
+class EtcdStreamResponse(ModelizedStreamResponse):
+    """Stream response of the etcd v3 client that works with aiohttp >= 3.10.
+
+    The base implementation decides with an ``isinstance()`` check against the
+    private ``aiohttp.client._RequestContextManager`` whether the HTTP request
+    still has to be sent.
+    """
+
+    async def __anext__(self):
+        if not isinstance(self.resp, ClientResponse):
+            self.resp = await self.resp
+            await self.client._raise_for_status(self.resp)
+
+        data = json.loads(await self.resp_iter.next())
+        error = data.get("error")
+        if error:
+            raise get_client_error(
+                error.get("message"),
+                code=error.get("code"),
+                status=error.get("http_code"),
+            )
+
+        resp = self.client._modelizeResponseData(self.method, data, decode=self.decode)
+        return resp.result or resp
+
+
 class EtcdClient(AioClient):
     """Async etcd v3 client based on :class:`etcd3.aio_client.AioClient` with
     some minor patches.
     """
+
+    def _modelizeStreamResponse(self, method, resp, decode=True):
+        return EtcdStreamResponse(self, method, resp, decode)
 
     def _retrieve_version(self):
         # FIXME: The base implementation swallows every exception and just

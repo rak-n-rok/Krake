@@ -5,7 +5,6 @@ and with every technique. This module provides basic functionality and
 paradigms to implement a simple "control loop mechanism" in Python.
 """
 
-import sys
 import asyncio
 import logging
 import os.path
@@ -22,6 +21,7 @@ import ssl
 from aiohttp import ClientError
 
 from krake.client import Client
+from krake.utils import get_event_loop
 from krake.data.kubernetes import Cluster, Application
 
 logger = logging.getLogger(__name__)
@@ -63,17 +63,14 @@ class WorkQueue(object):
 
     def __init__(self, maxsize=0, debounce=0, loop=None):
         if loop is None:
-            loop = asyncio.get_event_loop()
+            loop = get_event_loop()
 
         self.dirty = dict()
         self.timers = dict()
         self.active = set()
         self.debounce = debounce
         self.loop = loop
-        if sys.version_info < (3, 8):
-            self.queue = asyncio.Queue(maxsize=maxsize, loop=loop)
-        else:
-            self.queue = asyncio.Queue(maxsize=maxsize)
+        self.queue = asyncio.Queue(maxsize=maxsize)
 
     async def _add_key_to_queue(self, key):
         """Puts the key in active and in the queue
@@ -276,7 +273,7 @@ class Reflector(object):
         loop=None,
     ):
         if not loop:
-            loop = asyncio.get_event_loop()
+            loop = get_event_loop()
         self.loop = loop
         self.client_list = listing
         self.client_watch = watching
@@ -407,7 +404,7 @@ async def joint(*aws, loop=None):
 
     """
     if loop is None:
-        loop = asyncio.get_event_loop()
+        loop = get_event_loop()
 
     # Run every coroutine in a background task
     tasks = [loop.create_task(c) for c in aws]
@@ -549,7 +546,7 @@ class Controller(object):
 
     def __init__(self, api_endpoint, loop=None, ssl_context=None, debounce=0):
         if not loop:
-            loop = asyncio.get_event_loop()
+            loop = get_event_loop()
         self.loop = loop
         self.queue = WorkQueue(loop=self.loop, debounce=debounce)
         self.tasks = []
@@ -717,7 +714,7 @@ class BurstWindow(object):
 
     def __init__(self, name, burst_time, max_retry=0, loop=None):
         if not loop:
-            loop = asyncio.get_event_loop()
+            loop = get_event_loop()
         self.loop = loop
         self.name = name
 
@@ -783,7 +780,7 @@ class Executor(object):
     def __init__(self, controller, loop=None, catch_signals=True):
         self.controller = controller
         if loop is None:
-            loop = asyncio.get_event_loop()
+            loop = get_event_loop()
         self.loop = loop
         self._waiter = None
         self._catch_signals = catch_signals
@@ -839,7 +836,7 @@ def run(controller):
         async with executor:
             await executor
 
-    loop = asyncio.get_event_loop()
+    loop = get_event_loop()
     try:
         loop.run_until_complete(_run_controller())
     except asyncio.CancelledError:

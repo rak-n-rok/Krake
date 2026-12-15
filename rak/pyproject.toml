@@ -8,7 +8,7 @@ version = "1.0.0"
 authors = [
     {name = "Krake Development Team", email = "krake@cloudandheat.com"},
 ]
-requires-python = ">=3.8"
+requires-python = ">=3.15"
 license = {text = "Apache-2.0"}
 classifiers = [
     "Private :: Do Not Upload",
@@ -28,6 +28,7 @@ test = [
     "pytest>=7.4",
     "pytest-httpserver==1.*",
     "pytest-timeout",
+    "PyYAML==6.*",
     "Werkzeug==2.1.*",
-    "yarl==1.8.*",
+    "yarl==1.*",
 ]

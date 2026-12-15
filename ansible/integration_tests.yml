@@ -96,9 +96,9 @@
   tags:
     - run-tests
   environment:
-    # pytest and krakectl are installed locally in /home/krake/.local/bin which isn't in the
-    # default PATH
-    PATH: "/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    # pytest is installed in the virtual environment and krakectl is linked into
+    # /home/krake/.local/bin, which both aren't in the default PATH
+    PATH: "{{ venv_dir }}/bin:/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     PYTEST_TIMEOUT: 1000
     # Overrides default listen host (localhost) in the `httpserver` pytest fixture to
     # the IP from which the Krake host is accessible externally.
@@ -107,6 +107,7 @@
     PYTEST_HTTPSERVER_HOST: "{{ private_ip }}"
   vars:
     git_dir: /home/krake/git/krake
+    venv_dir: /home/krake/venv
     test_dir: rak/functionals
     os_auth_url: "{{ lookup('env', 'OS_AUTH_URL') }}"
     os_project_name: "{{ lookup('env', 'OS_PROJECT_NAME') }}"
@@ -126,12 +127,24 @@
           tags:
             - krake_with_clusters
 
+        - name: Prepare the virtual environment
+          ansible.builtin.include_tasks:
+            file: tasks/prepare_venv.yml
+            apply:
+              tags:
+                - always
+                - krake_im
+                - krake_with_clusters
+          tags:
+            - always
+            - krake_im
+            - krake_with_clusters
+
         - name: Install Tests dependencies
           pip:
             name: "{{ git_dir }}/rak/[test]"
             state: present
-            executable: pip3
-            extra_args: --user
+            executable: "{{ venv_dir }}/bin/pip"
           register: test_deps
           retries: 5
           delay: 20

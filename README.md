@@ -38,7 +38,7 @@ project is desired or required.
 #### Krake deployment
 
 - [etcdv3][etcd]
-- [Python][python] >= 3.8
+- [Python][python] >= 3.15
 - At least one setup Kubernetes cluster (See [howto](#setup-kubernetes-cluster))
 
 #### Test applications
