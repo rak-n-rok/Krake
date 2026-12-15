@@ -60,6 +60,9 @@ cache:
 
 pre-commit:
   stage: pre
+  needs:
+    - job: build-ci-image-pre-commit
+      optional: true
   only:
     - branches
     - merge_requests
