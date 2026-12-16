@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69.0.3"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,7 +10,7 @@ authors = [
 ]
 description = "Command line interface for Krake"
 requires-python = ">=3.15"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 dependencies = [
     "python-dateutil==2.*",
     "PyYAML==6.*",
