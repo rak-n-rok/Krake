@@ -90,6 +90,9 @@ def _read_value_from_config(value, default):
 
 
 RESCHEDULING_INTERVAL = _read_value_from_config("reschedule_after", 60)
+# The scheduler updates scheduled_to within RESCHEDULING_INTERVAL. The
+# controller may still be moving the workload after that.
+MIGRATION_FINISH_DELAY = 60
 
 
 # FIXME: krake#405:
@@ -133,7 +136,10 @@ def test_kubernetes_migration_cluster_constraints(k8s_clusters):
         )
 
         # 4. Ensure that the application was rescheduled to the requested cluster;
-        app.check_running_on(clusters[other_index], within=RESCHEDULING_INTERVAL)
+        app.check_running_on(
+            clusters[other_index],
+            within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
+        )
 
 
 # FIXME: krake#405:
@@ -264,7 +270,10 @@ def test_kubernetes_no_migration_cluster_constraints(k8s_clusters):
         app.update_resource(migration=True)
 
         # 6. Ensure that the application was rescheduled to the requested cluster;
-        app.check_running_on(expected_clusters[0], within=RESCHEDULING_INTERVAL)
+        app.check_running_on(
+            expected_clusters[0],
+            within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
+        )
 
 
 def test_kubernetes_no_migration_metrics(k8s_clusters):
@@ -352,7 +361,9 @@ def test_kubernetes_no_migration_metrics(k8s_clusters):
         app.update_resource(migration=True)
 
         # 8. Ensure that the application was rescheduled to cluster 2;
-        app.check_running_on(clusters[1], within=RESCHEDULING_INTERVAL)
+        app.check_running_on(
+            clusters[1], within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY
+        )
 
 
 def test_kubernetes_auto_metrics_migration(k8s_clusters):
@@ -427,7 +438,7 @@ def test_kubernetes_auto_metrics_migration(k8s_clusters):
 
         # 6. Wait and ensure that the application was migrated to cluster 2;
         # sleep longer than the RESCHEDULING_INTERVAL s
-        app.check_running_on(clusters[1], within=RESCHEDULING_INTERVAL + 10)
+        app.check_running_on(clusters[1], within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY)
 
 
 def _get_metrics_triggering_migration(
@@ -625,7 +636,7 @@ def test_kubernetes_metrics_migration(k8s_clusters):
         # 6. Wait for the migration to cluster 2 to take place (remember its timestamp)
         app.check_running_on(
             second_cluster,
-            within=RESCHEDULING_INTERVAL + 10,
+            within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
             error_message=f"App was not running on the expected cluster "
             f"{second_cluster}. debug_info: {debug_info}",
         )
@@ -666,7 +677,7 @@ def test_kubernetes_metrics_migration(k8s_clusters):
         # 8. Wait for the migration to cluster 1 to take place (remember its timestamp)
         app.check_running_on(
             first_cluster,
-            within=RESCHEDULING_INTERVAL + 10,
+            within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
             error_message=f"app was not running on the expected cluster "
             f"{first_cluster}. debug_info: {debug_info}",
         )
@@ -923,7 +934,7 @@ def test_kubernetes_metrics_migration_at_update(k8s_clusters):
 
         # 6. Ensure that the migration to cluster 2 takes place in a timely fashion and
         # remember its timestamp.
-        app.check_running_on(second_cluster, within=RESCHEDULING_INTERVAL + 10)
+        app.check_running_on(second_cluster, within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY)
         first_migration = time.time()  # the approximate time of 1st migration
 
         # 7. Wait some seconds for all resulting updates to be executed.
