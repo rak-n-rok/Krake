@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69.0.3"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,7 @@ authors = [
     {name = "Krake Development Team", email = "krake@cloudandheat.com"},
 ]
 requires-python = ">=3.15"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 classifiers = [
     "Private :: Do Not Upload",
 ]
