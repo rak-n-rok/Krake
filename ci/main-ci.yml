@@ -176,7 +176,9 @@ unittests-krake:
     - which ksql-server-start
 
     - pip install coverage pytest
-    - pip install --editable ./krake[test]
+    # The krake package directory has the same name as the distribution.
+    # setuptools warns that this folder can shadow the editable install.
+    - python -W "ignore:Editable installation" -m pip install --editable ./krake[test]
 
     # Run pytest
     - cd krake
