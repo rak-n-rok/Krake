@@ -28,6 +28,7 @@ A possible example file can be found under `templates/applications/k8s/pvc-pod.y
 add its observer schema file found under `templates/applications/observer-schema/pvc-pod-observer-schema.yaml`.
 
 .. prompt:: bash $ auto
+
     $ krakectl kube app create pvc -f pvc-pod.yaml -O pvc-pod-observer-schema.yaml
 
 This should create an application, that generates a log entry with the
