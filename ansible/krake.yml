@@ -494,6 +494,16 @@
             state: present
             build: policy
 
+        # The etcd container is running before it has a leader. Bootstrap writes
+        # time out with "etcdserver: request timed out" until it accepts requests.
+        - name: Wait until etcd accepts requests
+          command: docker exec {{ etcd_host }} etcdctl endpoint health
+          register: etcd_health
+          retries: 12
+          delay: 5
+          until: etcd_health.rc == 0
+          changed_when: false
+
         - name: Bootstrap etcd database
           shell : >
             docker exec -i {{ api_host }} krake_bootstrap_db --force -
@@ -502,6 +512,10 @@
             < {{ git_dir }}/{{ item }}
           loop:
             - "templates/bootstrapping/base_roles.yaml"
+          register: etcd_bootstrap
+          retries: 3
+          delay: 5
+          until: etcd_bootstrap.rc == 0
 
     - name: krakectl deployment
       tags:
