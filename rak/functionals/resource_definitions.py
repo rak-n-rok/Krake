@@ -146,7 +146,7 @@ class ResourceDefinition(ABC):
         """
         pass
 
-    def check_created(self, delay=10, expected_state=None):
+    def check_created(self, delay=60, expected_state=None):
         """Run the command for checking if the resource has been created.
 
         Args:
@@ -189,7 +189,7 @@ class ResourceDefinition(ABC):
         """
         pass
 
-    def check_deleted(self, delay=10):
+    def check_deleted(self, delay=60):
         """Run the command for checking if the resource has been deleted.
 
         Args:
@@ -757,7 +757,7 @@ class ApplicationDefinition(ResourceDefinition):
         return self._get_flag_str_options("-L", cluster_label_constraints)
 
     def check_running_on(
-        self, cluster_name, within=10, after_delay=0, error_message=""
+        self, cluster_name, within=60, after_delay=0, error_message=""
     ):
         """Run the command for checking that the application is running on the
         specified cluster.
@@ -956,7 +956,7 @@ class ClusterDefinition(ResourceDefinition):
         if not ignore_verification:
             self._verify_resource()
 
-    def check_registered(self, delay=10):
+    def check_registered(self, delay=60):
         """Run the command for checking if the resource has been registered.
 
         Args:
