@@ -325,7 +325,7 @@ e2e-provisioning:
     ANSIBLE_INVENTORY: ansible/hosts-CI
     # ansible-core imports the deprecated DSA API from cryptography,
     # but it is not used by Krake, therefore we ignore the warning.
-    PYTHONWARNINGS: "ignore:DSA is deprecated:cryptography.utils.CryptographyDeprecationWarning"
+    PYTHONWARNINGS: "ignore:DSA is deprecated"
   script:
     # Create SSH keys for to use during the whole pipeline
     - mkdir .ssh/
@@ -377,7 +377,7 @@ e2e-test-apps:
     ANSIBLE_INVENTORY: ansible/hosts-CI
     # ansible-core imports the deprecated DSA API from cryptography,
     # but it is not used by Krake, therefore we ignore the warning.
-    PYTHONWARNINGS: "ignore:DSA is deprecated:cryptography.utils.CryptographyDeprecationWarning"
+    PYTHONWARNINGS: "ignore:DSA is deprecated"
   script:
     # Configure host-CI template with the CI Pipeline ID
     - sed -i "s/\$CI_PIPELINE_ID/$CI_PIPELINE_ID/g" ansible/hosts-CI
@@ -427,7 +427,7 @@ e2e-cleanup:
     ANSIBLE_INVENTORY: ansible/hosts-CI
     # ansible-core imports the deprecated DSA API from cryptography,
     # but it is not used by Krake, therefore we ignore the warning.
-    PYTHONWARNINGS: "ignore:DSA is deprecated:cryptography.utils.CryptographyDeprecationWarning"
+    PYTHONWARNINGS: "ignore:DSA is deprecated"
   dependencies: [] # To prevent downloading artefacts from previous stages
   cache: []
   retry: 2

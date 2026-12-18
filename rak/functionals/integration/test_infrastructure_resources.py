@@ -433,7 +433,7 @@ def test_scheduler_with_cloud(k8s_clusters):
     cluster = random.choice(k8s_clusters)
     environment = create_default_environment([cluster], auto_cluster_create=True)
 
-    with Environment(environment, creation_delay=10) as env:
+    with Environment(environment, creation_delay=60) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
         cluster_details = run(

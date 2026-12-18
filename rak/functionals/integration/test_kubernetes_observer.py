@@ -276,7 +276,7 @@ def test_kubernetes_observer_additional_resource(k8s_clusters):
     kubeconfig_path = get_default_kubeconfig_path(k8s_cluster)
 
     environment = create_default_environment([k8s_cluster])
-    with Environment(environment, creation_delay=30) as env:
+    with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
         # 1. Read the state of the Application on the API and on the cluster to

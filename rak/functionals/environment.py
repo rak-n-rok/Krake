@@ -98,10 +98,14 @@ class Environment(object):
             in the given order after all Krake resources have been deleted. Their
             signature should be "handler(dict) -> void". The given dict contains the
             definition of all resources managed by the Environment.
-        creation_delay (int, optional): The number of seconds that should be waited,
-            before creating the next resource.
+        creation_delay (int, optional): The number of seconds that should be waited
+            before giving up on resource creation. A successful check returns
+            immediately. The default covers a slow first apply on a fresh cluster.
         registration_delay (int, optional): The number of seconds that should
             be allowed before concluding that a resource could not be registered.
+        deletion_delay (int, optional): The number of seconds that should be waited
+            before giving up on resource deletion. Cascade deletion keeps the
+            resource until its finalizers are done.
         cluster_expected_state (str, optional): The expected state of one or more of the
             to be checked clusters.
         app_expected_state (str, optional): The expected state of one or more of the to
@@ -113,8 +117,9 @@ class Environment(object):
         resources,
         before_handlers=None,
         after_handlers=None,
-        creation_delay=10,
-        registration_delay=10,
+        creation_delay=60,
+        registration_delay=60,
+        deletion_delay=60,
         cluster_expected_state=None,
         app_expected_state=None,
         ignore_check=False,
@@ -125,6 +130,7 @@ class Environment(object):
         self.resources = defaultdict(list)
         self.creation_delay = creation_delay
         self.registration_delay = registration_delay
+        self.deletion_delay = deletion_delay
 
         self.cluster_expected_state = cluster_expected_state
         self.app_expected_state = app_expected_state
@@ -147,40 +153,50 @@ class Environment(object):
         for handler in self.before_handlers:
             handler(self.resources)
 
-        # Create or register resources with the highest priority first
-        for _, resource_list in sorted(self.res_to_apply.items(), reverse=True):
-            for resource in resource_list:
-                self.resources[resource.kind] += [resource]
-                if hasattr(resource, "register") and resource.register:
-                    resource.register_resource(
-                        ignore_verification=self.ignore_verification
-                    )
-                else:
-                    resource.create_resource(
-                        ignore_verification=self.ignore_verification
-                    )
-                if not self.ignore_check:
-                    if resource.kind == ResourceKind.CLUSTER:
-                        if hasattr(resource, "register") and resource.register:
-                            resource.check_registered(delay=self.registration_delay)
-                        else:
-                            resource.check_created(
-                                delay=self.creation_delay,
-                                expected_state=self.cluster_expected_state,
-                            )
-                    elif resource.kind == ResourceKind.APPLICATION:
-                        if hasattr(resource, "register") and resource.register:
-                            resource.check_registered(delay=self.registration_delay)
-                        else:
-                            resource.check_created(
-                                delay=self.creation_delay,
-                                expected_state=self.app_expected_state,
-                            )
+        # Create or register resources with the highest priority first.
+        # Resources created before a failing check are deleted here. __exit__
+        # does not run when __enter__ raises, and the next test would otherwise
+        # meet the same cluster and application.
+        try:
+            for _, resource_list in sorted(self.res_to_apply.items(), reverse=True):
+                for resource in resource_list:
+                    self.resources[resource.kind] += [resource]
+                    if hasattr(resource, "register") and resource.register:
+                        resource.register_resource(
+                            ignore_verification=self.ignore_verification
+                        )
                     else:
-                        if hasattr(resource, "register") and resource.register:
-                            resource.check_registered(delay=self.registration_delay)
+                        resource.create_resource(
+                            ignore_verification=self.ignore_verification
+                        )
+                    if not self.ignore_check:
+                        if resource.kind == ResourceKind.CLUSTER:
+                            if hasattr(resource, "register") and resource.register:
+                                resource.check_registered(delay=self.registration_delay)
+                            else:
+                                resource.check_created(
+                                    delay=self.creation_delay,
+                                    expected_state=self.cluster_expected_state,
+                                )
+                        elif resource.kind == ResourceKind.APPLICATION:
+                            if hasattr(resource, "register") and resource.register:
+                                resource.check_registered(delay=self.registration_delay)
+                            else:
+                                resource.check_created(
+                                    delay=self.creation_delay,
+                                    expected_state=self.app_expected_state,
+                                )
                         else:
-                            resource.check_created(delay=self.creation_delay)
+                            if hasattr(resource, "register") and resource.register:
+                                resource.check_registered(delay=self.registration_delay)
+                            else:
+                                resource.check_created(delay=self.creation_delay)
+        except Exception:
+            try:
+                self.__exit__()
+            except Exception:
+                pass
+            raise
 
         return self
 
@@ -196,7 +212,7 @@ class Environment(object):
             for _, resource_list in sorted(self.res_to_apply.items()):
                 for resource in resource_list:
                     if hasattr(resource, "check_deleted"):
-                        resource.check_deleted()
+                        resource.check_deleted(delay=self.deletion_delay)
 
         for handler in self.after_handlers:
             handler(self.resources)
