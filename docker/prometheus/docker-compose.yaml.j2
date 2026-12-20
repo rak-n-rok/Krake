@@ -11,7 +11,7 @@
 services:
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.17.0
     container_name: {{ prometheus.host }}
     tty: true
     restart: always
@@ -19,8 +19,8 @@ services:
       - {{ prometheus.path }}/prometheus.yaml:/etc/prometheus/prometheus.yaml
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
-      - --storage.tsdb.path=/etc/prometheus
-      - --storage.tsdb.retention=48h
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=48h
       - --query.lookback-delta=2m
       - --web.listen-address={{ prometheus.host }}:{{ prometheus.port }}
     ports:
