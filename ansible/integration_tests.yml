@@ -244,10 +244,11 @@
             - test_kubernetes_observer
             - krake_with_clusters
 
-#        - name: Run integration tests for the hooks
-#          command: "pytest {{ git_dir }}/{{test_dir}}/integration/test_hooks.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
-#          tags:
-#            - test_hooks
+        - name: Run integration tests for the hooks
+          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_hooks.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
+          tags:
+            - test_hooks
+            - krake_with_clusters
 
         - name: Run integration tests for krake scripts
           command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_scripts.py --krake_container {{ api_host }} --etcd_container {{ etcd_host }} --etcd_container_port {{ etcd_port }}"
@@ -255,12 +256,13 @@
             - test_scripts
             - krake_with_clusters
 
-#        - name: Run application example tests for krake
-#          command: "pytest -s {{ git_dir }}/{{test_dir}}/integration/test_example_applications.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
-#          tags:
-#            - test_example_applications
-#          register: app_out
-#        - debug: msg="{{ app_out.stdout }}"
+        - name: Run application example tests for krake
+          command: "python3 -m pytest -s {{ git_dir }}/{{test_dir}}/integration/test_example_applications.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
+          environment:
+            PYTEST_TIMEOUT: 1800
+          tags:
+            - test_example_applications
+            - krake_with_clusters
 
       rescue:
 
