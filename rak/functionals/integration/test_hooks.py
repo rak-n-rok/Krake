@@ -1,7 +1,14 @@
 import os.path
 import random
 
-from functionals.utils import run, check_return_code, kubectl_cmd
+from functionals.utils import (
+    run,
+    check_return_code,
+    kubectl_cmd,
+    DEFAULT_WAIT_DELAY,
+    DEFAULT_DELETION_DELAY,
+    unique_resource_name,
+)
 from functionals.environment import (
     CLUSTERS_CONFIGS,
     MANIFEST_PATH,
@@ -11,136 +18,67 @@ from functionals.environment import (
 from functionals.resource_definitions import ClusterDefinition, ApplicationDefinition
 
 
-RESCHEDULING_INTERVAL = 10
-APP_CREATION_TIME = 10
-APP_DELETION_TIME = 20
+def _cluster(k8s_clusters):
+    name = random.choice(k8s_clusters)
+    return ClusterDefinition(
+        name=name, kubeconfig_path=f"{CLUSTERS_CONFIGS}/{name}", register=True
+    )
 
 
 def test_complete_hook(k8s_clusters):
-    """Test the functionality of the "complete" hook.
+    """Check that a workload can complete its own Krake application.
 
-    The test has the following workflow:
-
-    1. Add the script to send the complete hook request to the Kubernetes cluster as
-    ConfigMap to mount.
-    2. Create a Kubernetes deployment with Krake that uses this script;
-    3. Wait for the script to send the request to the API to scale-down the Application;
-    4. Delete the ConfigMap that contains the script on the Kubernetes cluster.
+    1. Register one randomly selected Kubernetes cluster.
+    2. Create an application with the complete hook enabled. The manifest
+       defines both the Deployment and the ConfigMap containing the script
+       that calls the complete endpoint from inside the container.
+    3. Wait for the application to disappear from the Krake API before
+       teardown requests any deletion. The script can finish too quickly
+       for the test to observe the intermediate RUNNING state.
 
     Args:
-        k8s_clusters (list[PathLike]): a list of paths to kubeconfig files.
-
+        k8s_clusters (list[str]): Names of available Kubernetes clusters.
     """
-    k8s_cluster = random.choice(k8s_clusters)
-    kubeconfig_path = f"{CLUSTERS_CONFIGS}/{k8s_cluster}"
-
-    environment = {
-        10: [
-            ClusterDefinition(
-                name=k8s_cluster, kubeconfig_path=kubeconfig_path, register=True
-            )
-        ]
-    }
-
-    application_name = "test-hook-complete"
-    manifest_path = os.path.join(MANIFEST_PATH, "hook-complete.yaml")
-    app_def = ApplicationDefinition(
-        name=application_name, manifest_path=manifest_path, hooks=["complete"]
+    app = ApplicationDefinition(
+        name=unique_resource_name("test-hook-complete"),
+        manifest_path=os.path.join(MANIFEST_PATH, "hook-complete.yaml"),
+        hooks=["complete"],
     )
-
-    with Environment(environment):
-        # 1. Add a configmap with the script that can use the Krake hook
-        configmap_name = "scripts-configmap"
-        error_message = f"The configMap {configmap_name} could not be created."
-        script_path = os.path.join(MANIFEST_PATH, "hook-script.py")
-        run(
-            (
-                f"{kubectl_cmd(kubeconfig_path)} create configmap"
-                f" {configmap_name} --from-file={script_path}"
-            ),
-            condition=check_return_code(error_message),
-        )
-
-        # 2. Start a deployment that uses the script for the Krake hook
-        app_def.create_resource()
-        app_def.check_created()
-
-        # 3. Check that after some time, the Application has been deleted on the Krake
-        # API.
-        app_def.check_deleted(delay=(RESCHEDULING_INTERVAL + APP_CREATION_TIME))
-
-        # 4. Delete the added configmap
-        error_message = f"The configmap {configmap_name} could not be deleted."
-        run(
-            f"{kubectl_cmd(kubeconfig_path)} delete configmap {configmap_name}",
-            condition=check_return_code(error_message),
-        )
+    with Environment({10: [_cluster(k8s_clusters)]}):
+        # The application can disappear before the first RUNNING observation.
+        with Environment({0: [app]}, ignore_verification=True, ignore_check=True):
+            app.check_deleted(delay=DEFAULT_WAIT_DELAY + DEFAULT_DELETION_DELAY)
 
 
 def test_shutdown_hook(k8s_clusters):
-    """Test the functionality of the "shutdown" hook.
+    """Check that an application with a shutdown hook can be deleted.
 
-    The test has the following workflow:
-
-    1. Add the script to send the shutdown hook request to the Kubernetes cluster as
-    ConfigMap to mount.
-    2. Create a Kubernetes deployment with Krake that uses this script;
-    3. Tell the application to shut down.
-    4. Wait for the script to send the request to the API, that the shutdown is finished
-    5. Delete the ConfigMap that contains the script on the Kubernetes cluster.
+    1. Register a cluster and create an application whose manifest provides
+       the Deployment, shutdown Service and ConfigMap with the hook script.
+    2. Wait for the application to reach RUNNING and for the Kubernetes
+       rollout to finish so the workload can receive the shutdown request.
+    3. Exit the application environment to request deletion. The script
+       acknowledges shutdown through the Krake API. The environment waits
+       for the application to disappear before the cluster is unregistered.
 
     Args:
-        k8s_clusters (list[PathLike]): a list of paths to kubeconfig files.
-
+        k8s_clusters (list[str]): Names of available Kubernetes clusters.
     """
-    k8s_cluster = random.choice(k8s_clusters)
-    kubeconfig_path = f"{CLUSTERS_CONFIGS}/{k8s_cluster}"
-
-    environment = {
-        10: [
-            ClusterDefinition(
-                name=k8s_cluster, kubeconfig_path=kubeconfig_path, register=True
-            )
-        ]
-    }
-
-    application_name = "test-hook-shutdown"
-    manifest_path = os.path.join(MANIFEST_PATH, "hook-shutdown.yaml")
-    observer_schema_path = os.path.join(OBSERVER_PATH, "hook-shutdown-observer.yaml")
-    app_def = ApplicationDefinition(
-        name=application_name,
-        manifest_path=manifest_path,
-        observer_schema_path=observer_schema_path,
+    cluster = _cluster(k8s_clusters)
+    app = ApplicationDefinition(
+        name=unique_resource_name("test-hook-shutdown"),
+        manifest_path=os.path.join(MANIFEST_PATH, "hook-shutdown.yaml"),
+        observer_schema_path=os.path.join(OBSERVER_PATH, "hook-shutdown-observer.yaml"),
         hooks=["shutdown"],
     )
-
-    with Environment(environment):
-        # 1. Add a configmap with the script that can use the Krake hook
-        configmap_name = "sd-service-configmap"
-        error_message = f"The configmap {configmap_name} could not be created."
-        script_path = os.path.join(MANIFEST_PATH, "hook-script-shutdown-service.py")
-        run(
-            (
-                f"{kubectl_cmd(kubeconfig_path)} create configmap"
-                f" {configmap_name} --from-file={script_path}"
-            ),
-            condition=check_return_code(error_message),
-        )
-
-        # 2. Start a deployment that uses the script for the Krake hook
-        app_def.create_resource()
-        app_def.check_created(delay=RESCHEDULING_INTERVAL + APP_CREATION_TIME)
-
-        # 3. Tell the application to shut down.
-        app_def.delete_resource()
-
-        # 4. Wait for the script to send the request to the API, that the shutdown
-        # is finished
-        app_def.check_deleted(delay=RESCHEDULING_INTERVAL + APP_DELETION_TIME)
-
-        # 5. Delete the added configmap
-        error_message = f"The configmap {configmap_name} could not be deleted."
-        run(
-            f"{kubectl_cmd(kubeconfig_path)} delete configmap {configmap_name}",
-            condition=check_return_code(error_message),
-        )
+    with Environment({10: [cluster]}):
+        # The application owns the service and the script ConfigMap. Keep the
+        # cluster registered until application deletion has completed.
+        with Environment({0: [app]}):
+            run(
+                f"{kubectl_cmd(cluster.kubeconfig_path)} rollout status "
+                f"deployment/sd-deployment --timeout={DEFAULT_WAIT_DELAY}s",
+                condition=check_return_code("Shutdown deployment was not ready"),
+                retry=0,
+                timeout=DEFAULT_WAIT_DELAY + 5,
+            )
