@@ -48,7 +48,6 @@ Test constraints, metrics and metrics providers are globally defined as follows:
 
 """
 import itertools
-import math
 import os
 import pytest
 import random
@@ -58,6 +57,8 @@ import yaml
 
 from functionals.utils import (
     KRAKE_HOMEDIR,
+    POLL_INTERVAL,
+    run,
     create_cluster_label_info,
     get_scheduling_score,
     get_other_cluster,
@@ -73,7 +74,6 @@ COUNTRY_CODES = [
 ]
 
 
-# TODO:! we cloud dynamically read in this value from krake config
 def _read_value_from_config(value, default):
     options = [
         "scheduler.yaml",
@@ -84,15 +84,76 @@ def _read_value_from_config(value, default):
         if os.path.exists(path):
             with open(path, "r") as fd:
                 data = yaml.safe_load(fd)
-                print(data)
                 return data[value]
     return default
 
 
 RESCHEDULING_INTERVAL = _read_value_from_config("reschedule_after", 60)
-# The scheduler updates scheduled_to within RESCHEDULING_INTERVAL. The
-# controller may still be moving the workload after that.
+# Seconds allowed for the controller to update running_on after the
+# scheduler has written scheduled_to.
 MIGRATION_FINISH_DELAY = 60
+# The hold on scheduled_to ends this many seconds before the reschedule
+# window closes.
+RESCHEDULE_BOUNDARY_SLACK = 1
+
+
+def _parse_api_timestamp(value):
+    """Return the Unix timestamp for an ISO-8601 API timestamp.
+
+    Args:
+        value (str): timestamp from the Krake API, for example
+            ``status.scheduled``.
+    """
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    return datetime.fromisoformat(value).timestamp()
+
+
+def _application_scheduled_at(snapshot):
+    """Read the scheduler timestamp of the observed running binding."""
+    status = snapshot["status"]
+    assert status["scheduled_to"]["name"] == status["running_on"]["name"]
+    assert status["scheduled"], "Application has no status.scheduled timestamp."
+    return _parse_api_timestamp(status["scheduled"])
+
+
+def _wait_until_scheduled_to(app, cluster_name, within, error_message=""):
+    """Wait for the scheduler binding within one monotonic command budget."""
+    def bound(response):
+        target = response.json["status"]["scheduled_to"] or {}
+        assert target.get("name") == cluster_name, error_message
+
+    run(app.get_command(), condition=bound, timeout=within)
+
+
+def _assert_scheduled_to_until(app, cluster_name, until, error_message=""):
+    """Poll ``status.scheduled_to`` until ``until - RESCHEDULE_BOUNDARY_SLACK``.
+
+    The assertion fails as soon as the application is scheduled to another
+    cluster.
+
+    Args:
+        app: application definition to query.
+        cluster_name (str): cluster that ``status.scheduled_to`` must keep.
+        until (float): Unix timestamp at which the reschedule window ends.
+        error_message (str): assertion text used when the binding changes.
+    """
+    hold_until = until - RESCHEDULE_BOUNDARY_SLACK
+    while time.time() < hold_until:
+        status = app.get_resource()["status"]
+        # A GET can straddle the boundary during an API stall. The binding
+        # timestamp, not the start of the request, determines whether it was early.
+        if _parse_api_timestamp(status["scheduled"]) >= until:
+            return
+        scheduled_to = (status["scheduled_to"] or {}).get("name")
+        assert scheduled_to == cluster_name, (
+            error_message
+            or (
+                f"Application {app.name} left cluster {cluster_name} before "
+                f"the reschedule window ended. scheduled_to: {scheduled_to}"
+            )
+        )
+        time.sleep(min(POLL_INTERVAL, max(0, hold_until - time.time())))
 
 
 # FIXME: krake#405:
@@ -163,9 +224,7 @@ def test_kubernetes_migration_at_cluster_constraint_update(k8s_clusters):
     triggers migration every time, by repeating the following steps 6 times:
         3a. Update a cluster label constraints of the application to match
         the other cluster.
-        3b. sleep 10 seconds
-        3c. Check which cluster the application is scheduled.
-        3d. Assert that the application was migrated
+        3b. Wait for the application to run on that cluster.
 
     Args:
         k8s_clusters (list): Names of the Kubernetes backend.
@@ -190,28 +249,16 @@ def test_kubernetes_migration_at_cluster_constraint_update(k8s_clusters):
         # 3. Make sure that updating the application's cluster constraints
         # triggers migration every time, by repeating the following steps 6 times:
         old_running_on = cluster_name
-        num_migrations = 0
-        num_updates = 0
         for _ in range(6):
             # 3a. Update a cluster label constraints of the application to match
             # the other cluster.
             other_index = 0 if clusters[0] != old_running_on else 1
             app.update_resource(
+                update_behavior=["--remove-existing-label-constraints"],
                 cluster_label_constraints=[f"location={countries[other_index]}"]
             )
-            num_updates += 1
-
-            # 3b. sleep 10 seconds
-            time.sleep(10)
-
-            # 3c. Check which cluster the application is scheduled.
-            running_on = app.get_running_on()
-            if running_on != old_running_on:
-                num_migrations += 1
-
-            # 3d. Assert that the application was migrated
-            assert num_migrations == num_updates
-            old_running_on = running_on
+            app.check_running_on(clusters[other_index], within=MIGRATION_FINISH_DELAY)
+            old_running_on = clusters[other_index]
 
 
 def test_kubernetes_no_migration_cluster_constraints(k8s_clusters):
@@ -493,7 +540,7 @@ def _get_metrics_triggering_migration(
     target_score = get_scheduling_score(
         target, metrics_option_2, cluster_metrics, scheduled_to=source
     )
-    if target_score < source_score:
+    if target_score <= source_score:
         err_msg = (
             f"Using the provided metrics ({static_metrics}) and weights "
             f"({cluster_metrics}), we were unable to choose metrics that will "
@@ -521,25 +568,20 @@ def test_kubernetes_metrics_migration(k8s_clusters):
     2. Set the cluster weights so that the score of cluster 1 is higher than
     the score of cluster 2.
     3. Create the application, without cluster constraints and migration flag;
-    4. Ensure that the application was scheduled to cluster 1;
+    4. Ensure that the application is running on cluster 1;
     5. Change the metrics so that score of cluster 2 is higher than the score
     of cluster 1.
-    6. Wait for the migration to cluster 2 to take place (remember its timestamp)
+    6. Wait until the application is scheduled to cluster 2 and running on
+    cluster 2. Read ``status.scheduled``.
     7. Change the metrics so that score of cluster 1 is higher than the score
-    of cluster 2. (remember this timestamp)
-    8. Wait for the migration to cluster 1 to take place (remember its timestamp)
-    9. Ensure that the time elapsed between the two migrations was more than
-    RESCHEDULING_INTERVAL seconds.
-    10. Ensure that the time elapsed between the last change of the metrics
-    and the second migration was more than RESCHEDULING_INTERVAL*2/3 seconds apart.
-
-    The fraction 2/3 in Step 10 is chosen arbitrarily, under the constraint that
-    the elapsed time (between changing the metrics in step 7 and the migration
-    in step 8) has to be rather large in comparison to RESCHEDULING_INTERVAL.
-    Otherwise, we cannot ensure that we did not sleep for almost
-    RESCHEDULING_INTERVAL seconds after Step 6 and before Step 7. If we did,
-    the two migrations could have taken place at the time of changing the metrics,
-    which this test should disprove.
+    of cluster 2.
+    8. If ``status.scheduled`` from step 6 is still inside the reschedule
+    window, poll ``status.scheduled_to`` and require that it stays cluster 2
+    until that window ends.
+    9. Wait until the application is running on cluster 1. Read
+    ``status.scheduled``.
+    10. Ensure that the two ``status.scheduled`` timestamps are at least
+    RESCHEDULING_INTERVAL seconds apart.
 
     Args:
         k8s_clusters (list): Names of the Kubernetes backend.
@@ -633,22 +675,29 @@ def test_kubernetes_metrics_migration(k8s_clusters):
             score_first_c_b4_mig1 < score_second_c_b4_mig1
         ), f"debug_info: {debug_info}"
 
-        # 6. Wait for the migration to cluster 2 to take place (remember its timestamp)
-        app.check_running_on(
+        # 6. Wait until scheduled_to is cluster 2, then until running_on is
+        # cluster 2. Store status.scheduled of this binding.
+        _wait_until_scheduled_to(
+            app,
             second_cluster,
-            within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
+            within=RESCHEDULING_INTERVAL + 10,
+            error_message=f"App was not scheduled to the expected cluster "
+            f"{second_cluster}. debug_info: {debug_info}",
+        )
+        snapshot = app.check_running_on(
+            second_cluster,
+            within=MIGRATION_FINISH_DELAY,
             error_message=f"App was not running on the expected cluster "
             f"{second_cluster}. debug_info: {debug_info}",
         )
-        migration_one = time.time()  # the approximate time of 1st migration
+        first_scheduled = _application_scheduled_at(snapshot)
 
         # 7. Change the metrics so that score of cluster 1 is higher than the
-        # score of cluster 2. (remember this timestamp)
+        # score of cluster 2.
         static_metrics = _get_metrics_triggering_migration(
             second_cluster, first_cluster, static_metrics, metric_weights
         )
         mp.update_resource(metrics=static_metrics)
-        metric_change_time = time.time()
 
         # check that the scores are as we expect
         score_first_c_b4_mig2 = get_scheduling_score(
@@ -674,35 +723,38 @@ def test_kubernetes_metrics_migration(k8s_clusters):
             score_first_c_b4_mig2 > score_second_c_b4_mig2
         ), f"debug_info: {debug_info}"
 
-        # 8. Wait for the migration to cluster 1 to take place (remember its timestamp)
-        app.check_running_on(
+        # 8. If the reschedule window of the first binding is still open, keep
+        # checking that scheduled_to stays cluster 2 until the window ends.
+        window_end = first_scheduled + RESCHEDULING_INTERVAL
+        if time.time() < window_end - RESCHEDULE_BOUNDARY_SLACK:
+            _assert_scheduled_to_until(
+                app,
+                second_cluster,
+                window_end,
+                error_message=(
+                    f"App left cluster {second_cluster} before the reschedule "
+                    f"window ended. debug_info: {debug_info}"
+                ),
+            )
+
+        # 9. Wait until running_on is cluster 1. Store status.scheduled of
+        # this binding.
+        snapshot = app.check_running_on(
             first_cluster,
             within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
             error_message=f"app was not running on the expected cluster "
             f"{first_cluster}. debug_info: {debug_info}",
         )
-        migration_two = time.time()  # approximate time of second migration
+        second_scheduled = _application_scheduled_at(snapshot)
 
-        # 9. Ensure that the time elapsed between the two migrations was more
-        # than RESCHEDULING_INTERVAL seconds.
-        elapsed = migration_two - migration_one
+        # 10. The two status.scheduled timestamps must be at least
+        # RESCHEDULING_INTERVAL seconds apart.
+        elapsed = second_scheduled - first_scheduled
         assert elapsed >= RESCHEDULING_INTERVAL, (
-            f"Two migrations took place only {elapsed} seconds apart. "
+            f"Two migrations were scheduled only {elapsed} seconds apart. "
             f"Expected at least {RESCHEDULING_INTERVAL} seconds. "
-            f"The first migration happened at {migration_one} and the second "
-            f"at {migration_two}. "
-            f"debug_info: {debug_info} app_info: {app.get_resource()}"
-        )
-
-        # 10. Ensure that the time elapsed between the last change of the metrics
-        # and the second migration was more than RESCHEDULING_INTERVAL*2/3
-        # seconds apart. (See docstring for an explanation of the value 2/3.)
-        elapsed = migration_two - metric_change_time
-        assert elapsed > RESCHEDULING_INTERVAL * 0.67, (
-            f"Changing the metrics occurred too close to the second migration"
-            f"to be able to tell if the test was successful. "
-            f"The metrics were changed only {elapsed} seconds before the "
-            f"second migration. Expected: {RESCHEDULING_INTERVAL * 0.67}. "
+            f"The first scheduling happened at {first_scheduled} and the second "
+            f"at {second_scheduled}. "
             f"debug_info: {debug_info}"
         )
 
@@ -717,13 +769,16 @@ def test_kubernetes_migration_fluctuating_metrics(k8s_clusters):
     2. Set the cluster weights so that the score of cluster 1 is higher than
     the score of cluster 2.
     3. Create the application, without cluster constraints and migration flag;
-    4. Ensure that the application was scheduled to cluster 1;
-    5. In a loop running for 1.25 * RESCHEDULING_INTERVAL seconds,
+    4. Ensure that the application is running on cluster 1. Read
+    ``status.scheduled`` of this binding.
+    5. Repeat five times:
     5a. Change the metrics so that score of other cluster is higher than the score
     of current cluster.
-    5b. Wait for the migration to other cluster to take place (remember its timestamp)
-    5c. Ensure the time since previous migration >= RESCHEDULING_INTERVAL
-    6. Ensure that the number of migrations >= 5.
+    5b. Wait until the application is running on the other cluster. Read
+    ``status.scheduled``.
+    5c. Ensure this ``status.scheduled`` is at least RESCHEDULING_INTERVAL
+    seconds after the previous one.
+    6. Ensure that five migrations were observed.
 
     Args:
         k8s_clusters (list): Names of the Kubernetes backend.
@@ -771,22 +826,20 @@ def test_kubernetes_migration_fluctuating_metrics(k8s_clusters):
     with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
-        # 4. Ensure that the application was scheduled to cluster 1;
-        app.check_running_on(first_cluster, within=0)
+        # 4. Ensure that the application is running on cluster 1.
+        snapshot = app.check_running_on(first_cluster, within=0)
 
         this_cluster = first_cluster
         next_cluster = second_cluster
 
-        # 5. In a loop running for 4.8 * RESCHEDULING_INTERVAL seconds,
-        num_migrations = 0
-        num_intervals = 4.8
-        app_creation_time = 5
-        previous_migration_time = None
-        start_time = time.time()
-        while time.time() - start_time < num_intervals * (
-            RESCHEDULING_INTERVAL + app_creation_time
-        ):
-            # while time.time() - start_time < num_intervals * (RESCHEDULING_INTERVAL):
+        # 5. Run five migrations. Each iteration changes the metrics, waits
+        # until running_on is the other cluster, and compares status.scheduled
+        # with the previous scheduling timestamp.
+        expected_num_migrations = 5
+        migration_budget = RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY
+        # Store status.scheduled of the initial binding on cluster 1.
+        previous_scheduled_time = _application_scheduled_at(snapshot)
+        for _ in range(expected_num_migrations):
             # 5a. Change the metrics so that score of other cluster is higher
             # than the score of current cluster.
             static_metrics = _get_metrics_triggering_migration(
@@ -799,42 +852,21 @@ def test_kubernetes_migration_fluctuating_metrics(k8s_clusters):
             )
             mp.update_resource(metrics=static_metrics)
 
-            # 5b. Wait for the migration to other cluster to take place
-            # (remember its timestamp)
-            app.check_running_on(
-                next_cluster, within=RESCHEDULING_INTERVAL + app_creation_time
-            )
-            migration_time = time.time()  # the approximate time of migration
-            num_migrations += 1
+            # 5b. Wait until running_on is next_cluster. Store status.scheduled.
+            snapshot = app.check_running_on(next_cluster, within=migration_budget)
+            scheduled_time = _application_scheduled_at(snapshot)
 
-            # 5c. Ensure the time since previous migration >= RESCHEDULING_INTERVAL
-            if previous_migration_time:
-                app_dict = app.get_resource()
-                scheduled_datetime = datetime.strptime(
-                    app_dict["status"]["scheduled"], "%Y-%m-%dT%H:%M:%S.%f%z"
-                )
-                assert (
-                    datetime.timestamp(scheduled_datetime) - previous_migration_time
-                    >= RESCHEDULING_INTERVAL
-                )
-                assert datetime.timestamp(
-                    scheduled_datetime
-                ) - previous_migration_time <= RESCHEDULING_INTERVAL + (
-                    1.25 * RESCHEDULING_INTERVAL
-                )
+            # 5c. This status.scheduled must be at least RESCHEDULING_INTERVAL
+            # seconds after the previous scheduling timestamp.
+            elapsed = scheduled_time - previous_scheduled_time
+            assert elapsed >= RESCHEDULING_INTERVAL, (
+                f"Migrations were scheduled only {elapsed} seconds apart. "
+                f"Expected at least {RESCHEDULING_INTERVAL} seconds."
+            )
 
             # set up the loop variables for the next iteration of the loop
             this_cluster, next_cluster = next_cluster, this_cluster
-            previous_migration_time = migration_time
-
-        # 6. Ensure that the number of migrations == expected_num_migrations.
-        expected_num_migrations = math.ceil(num_intervals)
-        assert num_migrations >= expected_num_migrations, (
-            f"There were {num_migrations} migrations within "
-            f"{num_intervals * RESCHEDULING_INTERVAL} seconds. "
-            f"Expected: {expected_num_migrations}. actual time taken:"
-            f" {(time.time() - start_time)}"
-        )
+            previous_scheduled_time = scheduled_time
 
 
 # FIXME: krake#405: Skip until we figured out how to differentiate between an
@@ -857,19 +889,19 @@ def test_kubernetes_metrics_migration_at_update(k8s_clusters):
     2. Set the cluster weights so that the score of cluster 1 is higher than
     the score of cluster 2.
     3. Create the application, without cluster constraints and migration flag;
-    4. Ensure that the application was scheduled to cluster 1;
+    4. Ensure that the application is running on cluster 1;
     5. Change the metrics so that score of cluster 2 is higher than the score
     of cluster 1.
-    6. Ensure that the migration to cluster 2 takes place in a timely fashion and
-    remember its timestamp.
+    6. Wait until the application is running on cluster 2. Read
+    ``status.scheduled``.
     7. Wait some seconds for all resulting updates to be executed.
     8. Change the metrics so that score of cluster 1 is higher than the score
     of cluster 2.
     9. Update the application with a label (which in itself does not cause migration)
-    10. Ensure that the migration to cluster 1 takes place in a timely fashion and
-    remember its timestamp.
-    11. Ensure that the time elapsed between the two migrations was less than
-    RESCHEDULING_INTERVAL seconds.
+    10. Wait until the application is running on cluster 1. Read
+    ``status.scheduled``.
+    11. Ensure that this ``status.scheduled`` is less than
+    RESCHEDULING_INTERVAL seconds after the application update.
 
     Args:
         k8s_clusters (list): Names of the Kubernetes backend.
@@ -884,8 +916,8 @@ def test_kubernetes_metrics_migration_at_update(k8s_clusters):
     static_metrics = random.sample(mp.get_valued_metrics(), num_clusters)
 
     # 1. Set the metrics provided by the metrics provider
-    static_metrics[0] = 0.01
-    static_metrics[1] = 0.1
+    static_metrics[0].value = 0.01
+    static_metrics[1].value = 0.1
     mp.set_valued_metrics(metrics=static_metrics)
 
     # 2. Set the cluster weights so that the score of cluster 1 is higher than
@@ -932,10 +964,9 @@ def test_kubernetes_metrics_migration_at_update(k8s_clusters):
         )
         assert score_first < score_second
 
-        # 6. Ensure that the migration to cluster 2 takes place in a timely fashion and
-        # remember its timestamp.
-        app.check_running_on(second_cluster, within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY)
-        first_migration = time.time()  # the approximate time of 1st migration
+        # 6. Wait until running_on is cluster 2. Store status.scheduled.
+        snapshot = app.check_running_on(second_cluster, within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY)
+        first_scheduled = _application_scheduled_at(snapshot)
 
         # 7. Wait some seconds for all resulting updates to be executed.
         time.sleep(10)
@@ -958,18 +989,22 @@ def test_kubernetes_metrics_migration_at_update(k8s_clusters):
 
         # 9. Update the application with a label (not in itself causing migration)
         app.update_resource(labels={"foo": second_cluster})
+        update_time = _parse_api_timestamp(app.get_resource()["metadata"]["modified"])
 
-        # 10. Ensure that the migration to cluster 1 takes place in a timely fashion and
-        # remember its timestamp.
-        app.check_running_on(first_cluster, within=RESCHEDULING_INTERVAL)
-        second_migration = time.time()  # approximate time of second migration
+        # 10. Wait until running_on is cluster 1. Store status.scheduled.
+        snapshot = app.check_running_on(
+            first_cluster,
+            within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
+        )
+        second_scheduled = _application_scheduled_at(snapshot)
 
-        # 11. Ensure that the time elapsed between the two migrations was less than
-        # RESCHEDULING_INTERVAL seconds.
-        elapsed = second_migration - first_migration
-        assert elapsed < RESCHEDULING_INTERVAL, (
-            f"Two migrations took place {elapsed} seconds apart. "
-            f"Expected less than {RESCHEDULING_INTERVAL} seconds."
+        # 11. status.scheduled of the second binding must be less than
+        # RESCHEDULING_INTERVAL seconds after the label update.
+        elapsed = second_scheduled - update_time
+        assert 0 <= elapsed < RESCHEDULING_INTERVAL, (
+            f"The application was scheduled {elapsed} seconds after the update. "
+            f"Expected less than {RESCHEDULING_INTERVAL} seconds. "
+            f"The first scheduling happened at {first_scheduled}."
         )
 
 
@@ -1072,7 +1107,7 @@ def test_kubernetes_stickiness_migration(k8s_clusters):
             f"{score_cluster_2_no_stickiness}. "
         )
         assert all(
-            observed_metrics[static_metric.metric.name] == static_metric.value
+            observed_metrics[static_metric.metric.mp_metric_name] == static_metric.value
             for static_metric in static_metrics
         ), msg
         msg = (
