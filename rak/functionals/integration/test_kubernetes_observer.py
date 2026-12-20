@@ -541,25 +541,26 @@ def test_kubernetes_observe_container_health(k8s_clusters):
     environment = create_default_environment([k8s_cluster])
     with Environment(environment):
 
-        # 1. Check if the pod health information are correct
+        # 1. Wait until the deployment has one ready replica.
         pd = ContainerHealth()
         pd.desired_pods = 1
         pd.running_pods = 1
         error_message = "The observed pod healths don't match the required pod healths."
         run(
             f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
+            retry=60,
             condition=check_resource_container_health(pd, error_message),
         )
 
         # 2. Update a resource with the API
         run(f"krakectl kube app update echo-demo -f {MANIFEST_PATH}/echo-demo-update.yaml")
 
-        # 3. Check if the pod health information changed according to
-        # the updated manifest
+        # 3. Wait until the updated deployment has two ready replicas.
         pd.desired_pods = 2
         pd.running_pods = 2
         error_message = "The observed pod healths don't match the required pod healths."
         run(
             f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
+            retry=60,
             condition=check_resource_container_health(pd, error_message),
         )

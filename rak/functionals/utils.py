@@ -688,10 +688,11 @@ def check_resource_container_health(container_health, error_message):
 
     def validate(response):
         try:
+            # Kubernetes omits status.readyReplicas while no replica is ready.
+            ready_replicas = response.json["status"].get("readyReplicas", 0)
             assert container_health.desired_pods == \
                 response.json["spec"]["replicas"]
-            assert container_health.running_pods == \
-                response.json["status"]["readyReplicas"]
+            assert container_health.running_pods == ready_replicas
         except Exception as e:
             assert False, error_message + " | Error: " + str(e)
 
