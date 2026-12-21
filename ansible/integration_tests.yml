@@ -300,29 +300,24 @@
       always:
 
         - name: Get docker information
-          ansible.builtin.shell: 'docker ps --format \"\{\{.Names\}\}\"'
+          ansible.builtin.shell: docker ps -a --format '{% raw %}{{.Names}}{% endraw %}'
           register: dockers
           tags:
             - always
 
+        # Prefix every file with krake_ so the archive glob also matches
+        # Compose-generated controller names such as
+        # docker-krake-ctrl-scheduler-1. Include stopped containers and stderr.
         - name: Save Krake containers logs
-          ansible.builtin.shell: 'docker logs {{ item }} > /tmp/{{ item }}.log'
+          ansible.builtin.shell: docker logs {{ item | quote }} > /tmp/krake_{{ item }}.log 2>&1
           with_items: "{{ dockers.stdout_lines }}"
-          tags:
-            - always
-
-        - name: Save prometheus, exporter and IM  containers logs
-          shell: "docker logs {{ item }} > /tmp/krake_{{ item }}.log"
-          with_items:
-            - prometheus
-            - exporter
-            # - "{{ im_host }}"
+          failed_when: false
           tags:
             - always
 
         - name: Create a tar.gz archive from the log files
           archive:
-            path: /tmp/krake*.log
+            path: /tmp/krake_*.log
             dest: /tmp/krake_logs.tar.gz
             format: gz
           tags:
