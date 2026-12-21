@@ -78,6 +78,16 @@
           RUSTFS_ADDRESS: ":9000"
           RUSTFS_VOLUMES: "/data"
 
+    # The compose stack is restarted above. etcd accepts bootstrap writes only
+    # after it has a leader.
+    - name: Wait until etcd accepts requests
+      command: docker exec {{ etcd_host }} etcdctl endpoint health
+      register: etcd_health
+      retries: 12
+      delay: 5
+      until: etcd_health.rc == 0
+      changed_when: false
+
     - name: Bootstrap etcd database with the test-specific resources
       shell : >
         docker exec -i {{ api_host }} krake_bootstrap_db --force -
@@ -87,6 +97,10 @@
       loop:
         - "docker/prometheus/bootstrap.yaml"
         - "support/static_metrics.yaml"
+      register: etcd_bootstrap
+      retries: 3
+      delay: 5
+      until: etcd_bootstrap.rc == 0
 
 
 - name: Running Krake integration tests
