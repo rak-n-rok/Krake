@@ -33,7 +33,6 @@ def shutdown_pod():
     token = os.getenv(token_env)
 
     print(endpoint)
-    print(token)
 
     time.sleep(10)
 
@@ -42,9 +41,6 @@ def shutdown_pod():
     )
     print(response)
     print(response.reason)
-    print(response.content)
-    print(response.headers)
-    print(response.raw)
 
 
 class ShutdownRequestHandler(BaseHTTPRequestHandler):

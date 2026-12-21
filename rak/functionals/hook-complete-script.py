@@ -33,12 +33,11 @@ def main():
     token = os.getenv(token_env)
 
     print(f"KRAKE_COMPLETE_URL:  {endpoint}")
-    print(f"KRAKE_COMPLETE_TOKEN:{token}")
 
     response = requests.put(
         endpoint, verify=ca, json={"token": token}, cert=cert_and_key
     )
-    assert response.status_code == 200, f"Error in response: {response.text}"
+    assert response.status_code == 200, f"Unexpected HTTP status: {response.status_code}"
     print("End of script's main")
 
 

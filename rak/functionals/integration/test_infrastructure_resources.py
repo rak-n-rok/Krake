@@ -433,52 +433,12 @@ def test_scheduler_with_cloud(k8s_clusters):
     cluster = random.choice(k8s_clusters)
     environment = create_default_environment([cluster], auto_cluster_create=True)
 
-    with Environment(environment, creation_delay=60) as env:
+    with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
-
-        cluster_details = run(
-            f"krakectl kube cluster get kind-cluster-1",
-            retry=90,
-            interval=10,
-        )
-        print(cluster_details.output)
-
-        cluster_details = run(
-            f"krakectl kube cluster get kind-cluster-2",
-            retry=90,
-            interval=10,
-        )
-        print(cluster_details.output)
-
-        ip_list = run(
-            f"krakectl infra ip list",
-            retry=90,
-            interval=10,
-        )
-        print(ip_list.output)
-        gc_list = run(
-            f"krakectl infra gc list",
-            retry=90,
-            interval=10,
-        )
-        print(gc_list.output)
 
         app.check_running_on(cluster, after_delay=100)
 
-        app_list = run(
-            f"krakectl kube app list",
-            retry=90,
-            interval=10,
-        )
-        print(app_list.output)
-        app_details = run(
-            f"krakectl kube app get echo-demo",
-            retry=90,
-            interval=10,
-        )
-        print(app_details.output)
-
-    # 4. Delete the cloud
+    # 5. Delete the cloud
     error_message = f"The global cloud {resource_name} could not be deleted."
     run(
         f"krakectl infra gc delete {resource_name} -o json",
