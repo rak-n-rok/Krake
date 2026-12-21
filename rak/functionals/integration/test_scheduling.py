@@ -40,13 +40,14 @@ Test constraints, metrics and metrics providers are globally defined as follows:
 """
 
 import random
-import time
-import re
-import json
+from tempfile import NamedTemporaryFile
+
+import yaml
 import pytest
 from functionals.utils import (
     run,
-    check_empty_list,
+    check_resource_deleted,
+    DEFAULT_DELETION_DELAY,
     check_return_code,
     create_cluster_label_info,
     get_other_cluster,
@@ -56,11 +57,12 @@ from functionals.environment import (
     Environment,
     create_simple_environment,
     create_default_environment,
+    create_multiple_cluster_environment,
     CLUSTERS_CONFIGS,
     MANIFEST_PATH,
 )
 from functionals.resource_definitions import ResourceKind
-from functionals.resource_provider import provider, WeightedMetric, NonExistentMetric
+from functionals.resource_provider import provider, WeightedMetric, NonExistentMetric, StaticMetric
 
 
 CONSTRAINT_EXPRESSIONS = {
@@ -74,19 +76,18 @@ CONSTRAINT_EXPRESSIONS = {
     False: ["location is not DE", "location != DE", "location not in (DE,)"],
 }
 
-METRIC_CONSTRAINT_EXPRESSIONS = {
-    True: [
-        "load=5",
-        "load = 5",
-        "load == 5",
-        "load is 5",
-    ],
-    False: [
-        "load!=5",
-        "load != 5",
-        "load is not 5"
-    ],
-}
+
+@pytest.fixture
+def constraint_metrics():
+    """Serve a unit-valued metric and a low baseline for deterministic rankings."""
+    mp = provider.get_global_static_metrics_provider()
+    original = mp.get_valued_metrics()
+    high, low = [m.metric for m in original]
+    mp.set_valued_metrics([StaticMetric(high, 1), StaticMetric(low, 0.1)])
+    try:
+        yield high, low
+    finally:
+        mp.set_valued_metrics(original)
 
 
 def test_create_cluster_and_app(k8s_clusters):
@@ -108,7 +109,7 @@ def test_create_cluster_and_app(k8s_clusters):
     # 2. Check that the application is in RUNNING state
     # (Checks 1-2 are performed automatically when entering the environment);
 
-    with Environment(environment, creation_delay=60) as env:
+    with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
         # 3. Ensure that the application was scheduled to the cluster;
@@ -160,7 +161,6 @@ def test_create_on_other_namespace(k8s_clusters):
         environment,
         before_handlers=[create_namespace],
         after_handlers=[delete_namespace],
-        creation_delay=60,
     ) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
@@ -176,23 +176,17 @@ def test_create_on_other_namespace(k8s_clusters):
 
         # 3. Delete the Application
         app.delete_resource()
-        run(
-            "krakectl kube app list -o json",
-            condition=check_empty_list(
-                "Unable to observe the empty list of applications"
-            ),
-        )
+        app.check_deleted()
 
         # 4. Ensure no resource is left on the namespace
-        time.sleep(10)  # Wait for the namespace to leave the "Terminating" state
-
         error_message = (
             "The deployment 'echo-demo' is still present in the 'secondary' namespace"
         )
         run(
             f"kubectl --kubeconfig {kubeconfig_path} -n secondary"
             " get deployment echo-demo",
-            condition=check_return_code(error_message, expected_code=1),
+            condition=check_resource_deleted(error_message),
+            timeout=DEFAULT_DELETION_DELAY,
         )
 
 
@@ -246,7 +240,7 @@ def test_scheduler_cluster_label_constraints(k8s_clusters):
                 cluster_labels=cluster_labels,
                 app_cluster_constraints=[app_cluster_constraint],
             )
-            with Environment(environment, creation_delay=60) as env:
+            with Environment(environment) as env:
                 app = env.resources[ResourceKind.APPLICATION][0]
 
                 # 3. Ensure that the application was scheduled to the requested cluster;
@@ -271,21 +265,6 @@ def test_scheduler_clusters_with_metrics(k8s_clusters):
     """
     # The two clusters and metrics used in this test
 
-    _gm_cmd = run(("krakectl core gm list -o json"))
-    _gm_cmd = _gm_cmd.output
-    _gm_cmd = _gm_cmd.replace("null", '""')
-    gm_list = json.loads(_gm_cmd)
-    for gm in gm_list:
-        run(("krakectl core gm delete " + gm["metadata"]["name"]))
-
-    _gmp_cmd = run(("krakectl core gmp list -o json"))
-    _gmp_cmd = _gmp_cmd.output
-    _gmp_cmd = _gmp_cmd.replace("null", '""')
-    gmp_list = json.loads(_gmp_cmd)
-    for gmp in gmp_list:
-        run(("krakectl core gmp delete " + gmp["metadata"]["name"]))
-
-    # -------------------------------------------------------------------
     num_clusters = 2
     clusters = random.sample(k8s_clusters, num_clusters)
     mp = provider.get_namespaced_static_metrics_provider()
@@ -313,9 +292,7 @@ def test_scheduler_clusters_with_metrics(k8s_clusters):
 
         # 1. Set the metric values to different values in each run
         namespaced_static_metric.value = values[0]
-        mp.set_valued_metrics(metrics=[namespaced_static_metric])
         global_static_metric.value = values[1]
-        gmp.set_valued_metrics(metrics=[global_static_metric])
 
         # Calculate the scores and determine the cluster with the highest score.
         scores = {
@@ -331,7 +308,7 @@ def test_scheduler_clusters_with_metrics(k8s_clusters):
         # different metric weights, which results in them having different scores.
 
         environment = create_default_environment(clusters, metrics=metric_weights)
-        with Environment(environment, creation_delay=60) as env:
+        with Environment(environment) as env:
             app = env.resources[ResourceKind.APPLICATION][0]
 
             # 3. Ensure that the application was scheduled to the cluster with the
@@ -355,21 +332,6 @@ def test_scheduler_clusters_with_global_metrics(k8s_clusters):
         k8s_clusters (list): Names of the Kubernetes backend.
 
     """
-    _gm_cmd = run(("krakectl core gm list -o json"))
-    _gm_cmd = _gm_cmd.output
-    _gm_cmd = _gm_cmd.replace("null", '""')
-    gm_list = json.loads(_gm_cmd)
-    for gm in gm_list:
-        run(("krakectl core gm delete " + gm["metadata"]["name"]))
-
-    _gmp_cmd = run(("krakectl core gmp list -o json"))
-    _gmp_cmd = _gmp_cmd.output
-    _gmp_cmd = _gmp_cmd.replace("null", '""')
-    gmp_list = json.loads(_gmp_cmd)
-    for gmp in gmp_list:
-        run(("krakectl core gmp delete " + gmp["metadata"]["name"]))
-
-    # -------------------------------------------------------------------
     for i in range(3):
         # The two clusters and metrics used in this test (randomly ordered)
         num_clusters = 2
@@ -399,27 +361,11 @@ def test_scheduler_clusters_with_global_metrics(k8s_clusters):
         environment = create_default_environment(
             clusters, metrics=metric_weights, app_backoff_limit=1
         )
-        with Environment(environment, creation_delay=60) as env:
+        with Environment(environment) as env:
             app = env.resources[ResourceKind.APPLICATION][0]
 
             # 2. Ensure that the application was scheduled to the expected cluster;
-            cluster1 = env.resources[ResourceKind.CLUSTER][0]
-            cluster2 = env.resources[ResourceKind.CLUSTER][1]
-            cluster1_json = cluster1.get_resource()
-            cluster2_json = cluster2.get_resource()
-            expected_cluster_json = (
-                cluster1_json if cluster1.name == expected_cluster else cluster2_json
-            )
-            other_cluster_json = (
-                cluster1_json if cluster1.name != expected_cluster else cluster2_json
-            )
-            err_msg = (
-                f"During the {i}-th iteration: Unable to observe that the "
-                f"application {app.name} is running on cluster {expected_cluster}. "
-                f"Expected cluster: {expected_cluster_json}. "
-                f"Other cluster: {other_cluster_json}"
-            )
-            app.check_running_on(expected_cluster, error_message=err_msg)
+            app.check_running_on(expected_cluster)
 
 
 def test_scheduler_clusters_with_one_metric(k8s_clusters):
@@ -440,21 +386,6 @@ def test_scheduler_clusters_with_one_metric(k8s_clusters):
         k8s_clusters (list): Names of the Kubernetes backend.
 
     """
-    _gm_cmd = run(("krakectl core gm list -o json"))
-    _gm_cmd = _gm_cmd.output
-    _gm_cmd = _gm_cmd.replace("null", '""')
-    gm_list = json.loads(_gm_cmd)
-    for gm in gm_list:
-        run(("krakectl core gm delete " + gm["metadata"]["name"]))
-
-    _gmp_cmd = run(("krakectl core gmp list -o json"))
-    _gmp_cmd = _gmp_cmd.output
-    _gmp_cmd = _gmp_cmd.replace("null", '""')
-    gmp_list = json.loads(_gmp_cmd)
-    for gmp in gmp_list:
-        run(("krakectl core gmp delete " + gmp["metadata"]["name"]))
-
-    # -------------------------------------------------------------------
     mps = [
         provider.get_namespaced_static_metrics_provider(),
         provider.get_global_static_metrics_provider(),
@@ -474,121 +405,85 @@ def test_scheduler_clusters_with_one_metric(k8s_clusters):
                 WeightedMetric(static_metric.metric, 1)
             ]
             environment = create_default_environment(clusters, metrics=metric_weights)
-            with Environment(environment, creation_delay=60) as env:
+            with Environment(environment) as env:
                 app = env.resources[ResourceKind.APPLICATION][0]
 
                 # 2. Ensure that the app was scheduled to the cluster with the metric;
-                app.check_running_on(cluster_w_metrics, after_delay=60)
+                app.check_running_on(cluster_w_metrics)
 
 
-def test_scheduler_cluster_label_constraints_with_metrics(k8s_clusters):
-    """Basic end-to-end testing of application cluster label constraints with
-    metrics
+@pytest.mark.parametrize(
+    "matches_de,expression",
+    [(match, expr) for match, values in CONSTRAINT_EXPRESSIONS.items() for expr in values],
+)
+def test_scheduler_cluster_label_constraints_with_metrics(
+    k8s_clusters, constraint_metrics, matches_de, expression
+):
+    """Check that label constraints exclude a higher-scoring cluster.
 
-    Test iterates over the `CONSTRAINT_EXPRESSIONS` and applies workflow as follows:
-
-        1. Create an application (with a cluster label constraint given from
-            `CONSTRAINT_EXPRESSIONS`) and two Kubernetes clusters (from a config file)
-            with cluster labels (randomly selected from: `location=DE`,
-            `location=IT`) and randomly selected metrics.
-        2. Ensure that the application was scheduled to the cluster, which the
-            application selected through its cluster label constraints. The cluster
-            label constraints have priority over the rank calculated from the metrics.
-
-    Args:
-        k8s_clusters (list): Names of the Kubernetes backend.
-
-    """
-    mp = provider.get_global_prometheus_metrics_provider()
-    num_clusters = 2
-    countries = ["DE", "IT"]
-    for match, constraints in CONSTRAINT_EXPRESSIONS.items():
-
-        # We expect the app to be scheduled on the DE cluster if match and
-        # otherwise on the IT cluster, so we remember this index into the
-        # 'countries' list (and later also into the 'clusters' list).
-        expected_index = 0 if match else 1  # choose DE if match else IT
-
-        for app_cluster_constraint in constraints:
-            # The two clusters, countries and metrics used in this test
-            # (randomly ordered)
-            clusters = random.sample(k8s_clusters, num_clusters)
-            prometheus_metrics = random.sample(mp.get_valued_metrics(), num_clusters)
-
-            # 1. Create an application (with a cluster label constraint given from
-            # `CONSTRAINT_EXPRESSIONS`) and two Kubernetes clusters (from a config file)
-            # with cluster labels (randomly selected from: `location=DE`,
-            # `location=IT`) and randomly selected metrics.
-            cluster_labels = create_cluster_label_info(clusters, "location", countries)
-            metric_weights = {
-                clusters[i]: [WeightedMetric(prometheus_metrics[i].metric, 1)]
-                for i in range(num_clusters)
-            }
-            environment = create_default_environment(
-                clusters,
-                cluster_labels=cluster_labels,
-                app_cluster_constraints=[app_cluster_constraint],
-            )
-            with Environment(environment, creation_delay=60) as env:
-                app = env.resources[ResourceKind.APPLICATION][0]
-
-                # 2. Ensure that the application was scheduled to the requested cluster;
-                app.check_running_on(clusters[expected_index])
-
-
-def test_scheduler_cluster_metric_constraints(k8s_clusters):
-    """
-    Basic end-to-end testing of application cluster metric constraints (with metrics)
-
-    Test iterates over the `CONSTRAINT_EXPRESSIONS` and applies workflow as follows:
-
-        1. Create an application (with a cluster metric constraint given from
-            `CONSTRAINT_EXPRESSIONS`) and two Kubernetes clusters (from a config file)
-            with cluster metrics (randomly selected from: ``k8s_clusters
-            ``) and randomly selected metrics.
-        2. Ensure that the application was scheduled to the cluster, which the
-            application selected through its cluster label constraints. The cluster
-            label constraints have priority over the rank calculated from the metrics.
+    1. Label the clusters with ``location=DE`` and ``location=IT``.
+    2. Give the cluster matching the expression the lower metric value
+       (0.1) and the other cluster the higher value (1.0).
+    3. Create the application with the label constraint and verify that
+       it runs on the matching cluster. Ranking alone would pick the other one.
 
     Args:
-        k8s_clusters (list): Names of the Kubernetes backend.
-
+        k8s_clusters (list[str]): Names of the two Kubernetes clusters.
+        constraint_metrics (tuple): High and low static metric definitions.
+        matches_de (bool): Whether the expression selects DE rather than IT.
+        expression (str): Label constraint passed to the application.
     """
-    mp = provider.get_global_prometheus_metrics_provider()
-    num_clusters = 2
-    load_values = ["5", "15"]
-    for match, constraints in METRIC_CONSTRAINT_EXPRESSIONS.items():
+    high, low = constraint_metrics
+    de, it = k8s_clusters
+    expected, rejected = (de, it) if matches_de else (it, de)
+    environment = create_default_environment(
+        k8s_clusters,
+        cluster_labels={de: {"location": "DE"}, it: {"location": "IT"}},
+        metrics={expected: [WeightedMetric(low, 1)], rejected: [WeightedMetric(high, 1)]},
+        app_cluster_constraints=[expression],
+    )
+    with Environment(environment) as env:
+        env.resources[ResourceKind.APPLICATION][0].check_running_on(expected)
 
-        # We expect the app to be scheduled on the DE cluster if match and
-        # otherwise on the IT cluster, so we remember this index into the
-        # 'countries' list (and later also into the 'clusters' list).
-        expected_index = 0 if match else 1  # choose DE if match else IT
 
-        for app_cluster_constraint in constraints:
-            # The two clusters, countries and metrics used in this test
-            # (randomly ordered)
-            clusters = random.sample(k8s_clusters, num_clusters)
-            prometheus_metrics = random.sample(mp.get_valued_metrics(), num_clusters)
+@pytest.mark.parametrize(
+    "operator,expected_index",
+    [("=", 0), (" = ", 0), (" == ", 0), (" is ", 0),
+     ("!=", 1), (" != ", 1), (" is not ", 1)],
+)
+def test_scheduler_cluster_metric_constraints(
+    k8s_clusters, constraint_metrics, operator, expected_index
+):
+    """Check that the scheduler filters clusters by weighted metric value.
 
-            # 1. Create an application (with a cluster label constraint given from
-            # `CONSTRAINT_EXPRESSIONS`) and two Kubernetes clusters (from a config file)
-            # with cluster labels (randomly selected from: `location=DE`,
-            # `location=IT`) and randomly selected metrics.
-            cluster_labels = create_cluster_label_info(clusters, "load", load_values)
-            metric_weights = {
-                clusters[i]: [WeightedMetric(prometheus_metrics[i].metric, 1)]
-                for i in range(num_clusters)
-            }
-            environment = create_default_environment(
-                clusters,
-                cluster_labels=cluster_labels,
-                app_cluster_constraints=[app_cluster_constraint],
-            )
-            with Environment(environment, creation_delay=60) as env:
-                app = env.resources[ResourceKind.APPLICATION][0]
+    1. Register both clusters with the same two metrics. A normalized value
+       of 1.0 weighted by 5 or 15 gives distinct values for the constraint.
+       A second metric gives the second cluster the higher overall score.
+    2. Apply a metric constraint comparing the first metric to 5, without
+       any label constraints.
+    3. Verify that each equality spelling selects the first cluster and
+       each inequality spelling selects the second.
 
-                # 2. Ensure that the application was scheduled to the requested cluster;
-                app.check_running_on(clusters[expected_index])
+    Args:
+        k8s_clusters (list[str]): Names of the two Kubernetes clusters.
+        constraint_metrics (tuple): Metric under test and baseline metric.
+        operator (str): Comparison operator, including its surrounding spaces.
+        expected_index (int): Index of the only cluster matching the constraint.
+    """
+    high, low = constraint_metrics
+    weights = {
+        cluster: [WeightedMetric(high, weight), WeightedMetric(low, 10)]
+        for cluster, weight in zip(k8s_clusters, (5, 15), strict=True)
+    }
+    environment = create_default_environment(
+        k8s_clusters,
+        metrics=weights,
+        app_metric_constraints=[f"{high.name}{operator}5"],
+    )
+    with Environment(environment) as env:
+        env.resources[ResourceKind.APPLICATION][0].check_running_on(
+            k8s_clusters[expected_index]
+        )
 
 
 @pytest.mark.skip(reason="Test doesn't work right now")
@@ -633,7 +528,7 @@ def test_one_unreachable_metrics_provider(k8s_clusters):
         for i in range(num_clusters)
     }
     environment = create_default_environment(clusters, metrics=metric_weights)
-    with Environment(environment, creation_delay=60) as env:
+    with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
         # 2. Ensure that the application was scheduled to the expected cluster;
@@ -657,9 +552,8 @@ def test_one_unreachable_metrics_provider(k8s_clusters):
 
         assert other_cluster_res.get_state() == "FAILING_METRICS"
         metrics_reasons = other_cluster_res.get_metrics_reasons()
-        assert "heat_demand_zone_unreachable" in metrics_reasons
         assert (
-            metrics_reasons["heat_demand_zone_unreachable"]["code"]
+            metrics_reasons[unreachable_prometheus_metric.metric.name]["code"]
             == "UNREACHABLE_METRICS_PROVIDER"
         )
 
@@ -682,21 +576,6 @@ def test_all_unreachable_metrics_provider(k8s_clusters):
         k8s_clusters (list): Names of the Kubernetes backend.
 
     """
-    _gm_cmd = run(("krakectl core gm list -o json"))
-    _gm_cmd = _gm_cmd.output
-    _gm_cmd = _gm_cmd.replace("null", '""')
-    gm_list = json.loads(_gm_cmd)
-    for gm in gm_list:
-        run(("krakectl core gm delete " + gm["metadata"]["name"]))
-
-    _gmp_cmd = run(("krakectl core gmp list -o json"))
-    _gmp_cmd = _gmp_cmd.output
-    _gmp_cmd = _gmp_cmd.replace("null", '""')
-    gmp_list = json.loads(_gmp_cmd)
-    for gmp in gmp_list:
-        run(("krakectl core gmp delete " + gmp["metadata"]["name"]))
-
-    # -------------------------------------------------------------------
     # The two clusters and metrics used in this test (randomly ordered)
     num_clusters = 2
     clusters = random.sample(k8s_clusters, num_clusters)
@@ -710,7 +589,7 @@ def test_all_unreachable_metrics_provider(k8s_clusters):
         clusters[1]: [],
     }
     environment = create_default_environment(clusters, metrics=metric_weights)
-    with Environment(environment, creation_delay=60) as env:
+    with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
         # 2. Ensure that although all metrics providers are unreachable, the scheduler
@@ -719,16 +598,13 @@ def test_all_unreachable_metrics_provider(k8s_clusters):
         running_on = app.get_running_on()
         assert running_on in clusters
 
-        time.sleep(10)
-
         # 3. Ensure that the status of the cluster with metrics was updated to notify
         # the user of the failing metrics (state changed and list of reasons added).
         cluster_with_metric = env.resources[ResourceKind.CLUSTER][0]
-        assert cluster_with_metric.get_state() == "FAILING_METRICS"
+        cluster_with_metric.check_registered(expected_state="FAILING_METRICS")
         metrics_reasons = cluster_with_metric.get_metrics_reasons()
-        assert "heat_demand_zone_unreachable" in metrics_reasons
         assert (
-            metrics_reasons["heat_demand_zone_unreachable"]["code"]
+            metrics_reasons[unreachable_metric.metric.name]["code"]
             == "UNREACHABLE_METRICS_PROVIDER"
         )
 
@@ -770,7 +646,7 @@ def test_metric_not_in_database(k8s_clusters):
         [chosen_cluster], metrics=metric_weights, app_backoff_limit=1
     )
     with Environment(
-        environment, creation_delay=60, app_expected_state="FAILED"
+        environment, app_expected_state="FAILED"
     ) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
 
@@ -780,60 +656,49 @@ def test_metric_not_in_database(k8s_clusters):
         # 3. Ensure that the status of the cluster with metrics was updated to notify
         # the user of the failing metrics (state changed and list of reasons added).
         cluster = env.resources[ResourceKind.CLUSTER][0]
-        assert cluster.get_state() == "FAILING_METRICS"
+        cluster.check_registered(expected_state="FAILING_METRICS")
         metrics_reasons = cluster.get_metrics_reasons()
         assert non_existent_metric.name in metrics_reasons
         assert metrics_reasons[non_existent_metric.name]["code"] == "UNKNOWN_METRIC"
 
 
 def test_cluster_not_online(k8s_clusters):
-    """Basic end-to-end testing of none online cluster
+    """Check that the scheduler leaves an application unbound when offline.
 
-    Test applies workflow as follows:
-
-        1. Create one application, and one offline cluster.
-        2. Ensure that the application was not scheduled to the cluster.
+    1. Copy a kubeconfig into a temporary file. Give the active cluster a
+       distinct name and point it at an unreachable API endpoint.
+    2. Register that cluster and wait for OFFLINE before creating the
+       application with a bounded number of scheduling attempts.
+    3. Wait for the application to reach FAILED and verify that
+       ``status.scheduled_to`` is still unset.
 
     Args:
-        k8s_clusters (list): Names of the Kubernetes backend.
-
+        k8s_clusters (list[str]): Cluster names used to select a source kubeconfig.
     """
-    num_clusters = 2
-    file_successful_cluster = random.sample(k8s_clusters, num_clusters)[0]
-    file_failing_cluster = f"{CLUSTERS_CONFIGS}/failing_cluster"
-
-    with open(f"{CLUSTERS_CONFIGS}/{file_successful_cluster}", "r") as f_success, \
-         open(file_failing_cluster, "w") as f_failing:
-        new_content = re.sub(r':\d+\n', ":1234\n", f_success.read())
-        new_content = re.sub(r'name:(\s+)([^-\s]*)-cluster-(\d+)-(\d+)',
-                             "name: k8s-cluster-failing", new_content)
-        new_content = re.sub(r'cluster:(\s+)([^-\s]*)-cluster-(\d+)-(\d+)',
-                             "cluster: k8s-cluster-failing", new_content)
-        f_failing.write(new_content)
-        f_failing.close()
-
-    environment = create_default_environment(
-        [file_failing_cluster],
-        app_backoff_limit=1,
+    with open(f"{CLUSTERS_CONFIGS}/{random.choice(k8s_clusters)}") as source:
+        config = yaml.safe_load(source)
+    context = next(
+        c["context"] for c in config["contexts"] if c["name"] == config["current-context"]
     )
+    cluster = next(c for c in config["clusters"] if c["name"] == context["cluster"])
+    name = "k8s-cluster-failing"
+    cluster["name"] = context["cluster"] = name
+    cluster["cluster"]["server"] = "https://127.0.0.1:1"
 
-    with Environment(
-        environment,
-        ignore_check=True,
-        ignore_verification=True
-    ) as env:
-        app = env.resources[ResourceKind.APPLICATION][0]
-
-        # 1. Sleep a short period of time
-        time.sleep(10)
-
-        # 2. Ensure that the application was not scheduled to the cluster
-        assert app.get_state() == "FAILED"
-
-        # 3. Ensure that the cluster is offline
-        cluster_json = run("krakectl kube cluster list -o json")
-        cluster_list = json.loads(cluster_json.output)
-        assert cluster_list[0]["status"]["state"] == "OFFLINE"
+    with NamedTemporaryFile(mode="w") as kubeconfig:
+        yaml.safe_dump(config, kubeconfig)
+        kubeconfig.flush()
+        environment = create_multiple_cluster_environment(
+            {name: kubeconfig.name},
+            app_name="offline",
+            manifest_path=f"{MANIFEST_PATH}/echo-demo.yaml",
+            app_backoff_limit=1,
+        )
+        with Environment(
+            environment, cluster_expected_state="OFFLINE", app_expected_state="FAILED"
+        ) as env:
+            app = env.resources[ResourceKind.APPLICATION][0]
+            assert app.get_resource()["status"]["scheduled_to"] is None
 
 
 @pytest.mark.skip(reason="Doesn't work at the moment.")
@@ -882,7 +747,6 @@ def test_tenant_separation(k8s_clusters):
         environment,
         before_handlers=[create_namespace],
         after_handlers=[delete_namespace],
-        creation_delay=60,
         app_expected_state="DEGRADED"
     ) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
@@ -891,16 +755,9 @@ def test_tenant_separation(k8s_clusters):
 
         # 2. Delete the Application
         app.delete_resource()
-        run(
-            "krakectl kube app list -n secondary -o json",
-            condition=check_empty_list(
-                "Unable to observe the empty list of applications"
-            ),
-        )
+        app.check_deleted()
 
         # 3. Ensure no resource is left on the namespace
-        time.sleep(10)  # Wait for the namespace to leave the "Terminating" state
-
         error_message = (
             "The deployment 'echo-demo-namespaced' is still present in \
             the 'secondary' namespace"
@@ -908,5 +765,6 @@ def test_tenant_separation(k8s_clusters):
         run(
             f"kubectl --kubeconfig {kubeconfig_path} -n secondary"
             " get deployment echo-demo-namespaced",
-            condition=check_return_code(error_message, expected_code=1),
+            condition=check_resource_deleted(error_message),
+            timeout=DEFAULT_DELETION_DELAY,
         )

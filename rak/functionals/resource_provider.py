@@ -692,6 +692,15 @@ class ResourceProvider(Singleton):
             }
         }
 
+        # Only Krake resource names are private to this test process. The
+        # exporter and static providers still use the original metric keys.
+        suffix = uuid.uuid4().hex[:8]
+        for mp in set(self._metric_to_metrics_provider.values()):
+            mp.name = f"{mp.name}-{suffix}"
+        for metric, mp in self._metric_to_metrics_provider.items():
+            metric.name = f"{metric.name}-{suffix}"
+            metric.mp_name = mp.name
+
     # Metrics providers
     _METRICS_PROVIDER_INFO = {
         MetricsProviderType.STATIC: {
