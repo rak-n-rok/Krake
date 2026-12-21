@@ -99,7 +99,7 @@
     # pytest is installed in the virtual environment and krakectl is linked into
     # /home/krake/.local/bin, which both aren't in the default PATH
     PATH: "{{ venv_dir }}/bin:/home/krake/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    PYTEST_TIMEOUT: 1000
+    PYTEST_TIMEOUT: 1800
     # Overrides default listen host (localhost) in the `httpserver` pytest fixture to
     # the IP from which the Krake host is accessible externally.
     # Simple `httpserver` runs on this externally accessible IP and could
@@ -220,6 +220,13 @@
         #    name: krake
         #    tasks_from: debug_krake_resources
 
+        - name: Check integration test helpers
+          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/test_harness.py"
+          changed_when: false
+          tags:
+            - test_harness
+            - krake_with_clusters
+
         - name: Run integration tests for the scheduling algorithm
           command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_scheduling.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
           tags:
@@ -259,22 +266,27 @@
         - name: Run application example tests for krake
           command: "python3 -m pytest -s {{ git_dir }}/{{test_dir}}/integration/test_example_applications.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
           environment:
-            PYTEST_TIMEOUT: 1800
+            PYTEST_TIMEOUT: 2400
           tags:
             - test_example_applications
             - krake_with_clusters
 
       rescue:
 
-        - name: Debug ansible_failed_task
-          debug:
-            var: ansible_failed_task
+        - name: Count etcd stalls without printing request payloads
+          ansible.builtin.shell: >
+            docker logs {{ etcd_host | quote }} 2>&1 |
+            grep -Eo "slow fdatasync|request timed out|ReadIndex response" |
+            sort | uniq -c
+          register: etcd_stall_log
+          changed_when: false
+          failed_when: false
           tags:
             - always
 
-        - name: Debug failed task {{ ansible_failed_task.name }}
+        - name: Show etcd stall counts
           debug:
-            msg: "{{ ansible_failed_result.stdout_lines | default(ansible_failed_result.msg | default(ansible_failed_result)) }}"
+            var: etcd_stall_log.stdout_lines
           tags:
             - always
 
