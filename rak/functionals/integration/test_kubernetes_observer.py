@@ -23,6 +23,7 @@ import pytest
 from functionals.utils import (
     run,
     check_resource_deleted,
+    DEFAULT_WAIT_DELAY,
     check_return_code,
     check_spec_container_image,
     check_spec_replicas,
@@ -377,9 +378,14 @@ def test_kubernetes_observer_update_on_api(k8s_clusters):
     kubeconfig_path = get_default_kubeconfig_path(k8s_cluster)
 
     environment = create_default_environment([k8s_cluster])
-    with Environment(environment):
+    with Environment(environment) as env:
+        app = env.resources[ResourceKind.APPLICATION][0]
         # 1. Update the Application on the API
-        run(f"krakectl kube app update echo-demo -f {MANIFEST_PATH}/echo-demo-update.yaml")
+        run(
+            f"krakectl kube app update {app.name} -f "
+            f"{MANIFEST_PATH}/echo-demo-update.yaml",
+            condition=check_return_code(f"Could not update {app.name}"),
+        )
 
         # 2. Check if the resource has been updated on the cluster
         expected_image = "registry.k8s.io/echoserver:1.9"
@@ -473,9 +479,14 @@ def test_kubernetes_observer_recreated(k8s_clusters):
     kubeconfig_path = get_default_kubeconfig_path(k8s_cluster)
 
     environment = create_default_environment([k8s_cluster])
-    with Environment(environment):
+    with Environment(environment) as env:
+        app = env.resources[ResourceKind.APPLICATION][0]
         # 1. Update a resource on the API
-        run(f"krakectl kube app update echo-demo -f {MANIFEST_PATH}/echo-demo-update.yaml")
+        run(
+            f"krakectl kube app update {app.name} -f "
+            f"{MANIFEST_PATH}/echo-demo-update.yaml",
+            condition=check_return_code(f"Could not update {app.name}"),
+        )
 
         # Ensure that the resource has been updated on the cluster
         expected_image = "registry.k8s.io/echoserver:1.9"
@@ -539,7 +550,7 @@ def test_kubernetes_observe_container_health(k8s_clusters):
     kubeconfig_path = get_default_kubeconfig_path(k8s_cluster)
 
     environment = create_default_environment([k8s_cluster])
-    with Environment(environment):
+    with Environment(environment) as env:
 
         # 1. Wait until the deployment has one ready replica.
         pd = ContainerHealth()
@@ -548,12 +559,17 @@ def test_kubernetes_observe_container_health(k8s_clusters):
         error_message = "The observed pod healths don't match the required pod healths."
         run(
             f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
-            retry=60,
+            timeout=DEFAULT_WAIT_DELAY,
             condition=check_resource_container_health(pd, error_message),
         )
 
         # 2. Update a resource with the API
-        run(f"krakectl kube app update echo-demo -f {MANIFEST_PATH}/echo-demo-update.yaml")
+        app = env.resources[ResourceKind.APPLICATION][0]
+        run(
+            f"krakectl kube app update {app.name} -f "
+            f"{MANIFEST_PATH}/echo-demo-update.yaml",
+            condition=check_return_code(f"Could not update {app.name}"),
+        )
 
         # 3. Wait until the updated deployment has two ready replicas.
         pd.desired_pods = 2
@@ -561,6 +577,6 @@ def test_kubernetes_observe_container_health(k8s_clusters):
         error_message = "The observed pod healths don't match the required pod healths."
         run(
             f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
-            retry=60,
+            timeout=DEFAULT_WAIT_DELAY,
             condition=check_resource_container_health(pd, error_message),
         )

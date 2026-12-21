@@ -1,7 +1,13 @@
 import os
 
 from collections import defaultdict
-from functionals.utils import KRAKE_HOMEDIR
+from functionals.utils import (
+    DEFAULT_DELETION_DELAY,
+    DEFAULT_WAIT_DELAY,
+    KRAKE_HOMEDIR,
+    logger,
+    unique_resource_name,
+)
 from functionals.resource_definitions import (
     ResourceKind,
     ClusterDefinition,
@@ -100,7 +106,8 @@ class Environment(object):
             definition of all resources managed by the Environment.
         creation_delay (int, optional): The number of seconds that should be waited
             before giving up on resource creation. A successful check returns
-            immediately. The default covers a slow first apply on a fresh cluster.
+            immediately. The default covers a slow apply and a temporary API
+            timeout.
         registration_delay (int, optional): The number of seconds that should
             be allowed before concluding that a resource could not be registered.
         deletion_delay (int, optional): The number of seconds that should be waited
@@ -117,9 +124,9 @@ class Environment(object):
         resources,
         before_handlers=None,
         after_handlers=None,
-        creation_delay=60,
-        registration_delay=60,
-        deletion_delay=60,
+        creation_delay=DEFAULT_WAIT_DELAY,
+        registration_delay=DEFAULT_WAIT_DELAY,
+        deletion_delay=DEFAULT_DELETION_DELAY,
         cluster_expected_state=None,
         app_expected_state=None,
         ignore_check=False,
@@ -128,6 +135,7 @@ class Environment(object):
         # Dictionary: "priority: list of resources to create or register"
         self.res_to_apply = resources
         self.resources = defaultdict(list)
+        self._created = []
         self.creation_delay = creation_delay
         self.registration_delay = registration_delay
         self.deletion_delay = deletion_delay
@@ -153,69 +161,68 @@ class Environment(object):
         for handler in self.before_handlers:
             handler(self.resources)
 
-        # Create or register resources with the highest priority first.
-        # Resources created before a failing check are deleted here. __exit__
-        # does not run when __enter__ raises, and the next test would otherwise
-        # meet the same cluster and application.
+        # A successful write needs cleanup even if its verification raises.
         try:
             for _, resource_list in sorted(self.res_to_apply.items(), reverse=True):
                 for resource in resource_list:
-                    self.resources[resource.kind] += [resource]
-                    if hasattr(resource, "register") and resource.register:
-                        resource.register_resource(
-                            ignore_verification=self.ignore_verification
+                    register = getattr(resource, "register", False)
+                    create = resource.register_resource if register else resource.create_resource
+                    resource.created = False
+                    try:
+                        create(ignore_verification=self.ignore_verification)
+                    finally:
+                        if resource.created:
+                            self._created.append(resource)
+                    self.resources[resource.kind].append(resource)
+                    if self.ignore_check:
+                        continue
+                    if register:
+                        resource.check_registered(
+                            delay=self.registration_delay,
+                            expected_state=self.cluster_expected_state,
+                        )
+                    elif resource.kind in (ResourceKind.APPLICATION, ResourceKind.CLUSTER):
+                        resource.check_created(
+                            delay=self.creation_delay,
+                            expected_state=(
+                                self.app_expected_state
+                                if resource.kind == ResourceKind.APPLICATION
+                                else self.cluster_expected_state
+                            ),
                         )
                     else:
-                        resource.create_resource(
-                            ignore_verification=self.ignore_verification
-                        )
-                    if not self.ignore_check:
-                        if resource.kind == ResourceKind.CLUSTER:
-                            if hasattr(resource, "register") and resource.register:
-                                resource.check_registered(delay=self.registration_delay)
-                            else:
-                                resource.check_created(
-                                    delay=self.creation_delay,
-                                    expected_state=self.cluster_expected_state,
-                                )
-                        elif resource.kind == ResourceKind.APPLICATION:
-                            if hasattr(resource, "register") and resource.register:
-                                resource.check_registered(delay=self.registration_delay)
-                            else:
-                                resource.check_created(
-                                    delay=self.creation_delay,
-                                    expected_state=self.app_expected_state,
-                                )
-                        else:
-                            if hasattr(resource, "register") and resource.register:
-                                resource.check_registered(delay=self.registration_delay)
-                            else:
-                                resource.check_created(delay=self.creation_delay)
-        except Exception:
-            try:
-                self.__exit__()
-            except Exception:
-                pass
+                        resource.check_created(delay=self.creation_delay)
+        except BaseException as exc:
+            self.__exit__(type(exc), exc, exc.__traceback__)
             raise
 
         return self
 
-    def __exit__(self, *exceptions):
-        """Delete all given resources and check that they have been actually deleted."""
-        # Delete resources with the lowest priority first
-        for _, resource_list in sorted(self.res_to_apply.items()):
-            for resource in resource_list:
-                resource.delete_resource()
+    def __exit__(self, exc_type, exc, traceback):
+        """Clean up confirmed writes and run all handlers without masking a test failure."""
+        cleanup_errors = []
 
-        # Check for each resource if it has been deleted
+        def cleanup(action, *args, **kwargs):
+            try:
+                action(*args, **kwargs)
+            except Exception as err:
+                logger.warning(
+                    "Cleanup failed in %s: %s",
+                    getattr(action, "__name__", type(action).__name__),
+                    type(err).__name__,
+                )
+                cleanup_errors.append(err)
+
+        for resource in reversed(self._created):
+            cleanup(resource.delete_resource)
         if not self.ignore_check:
-            for _, resource_list in sorted(self.res_to_apply.items()):
-                for resource in resource_list:
-                    if hasattr(resource, "check_deleted"):
-                        resource.check_deleted(delay=self.deletion_delay)
-
+            for resource in reversed(self._created):
+                cleanup(resource.check_deleted, delay=self.deletion_delay)
+        self._created.clear()
         for handler in self.after_handlers:
-            handler(self.resources)
+            cleanup(handler, self.resources)
+        if cleanup_errors and exc_type is None:
+            raise cleanup_errors[0]
 
     def get_resource_definition(self, kind, name):
         """
@@ -266,7 +273,7 @@ def create_simple_environment(
         cluster_name (PathLike): name of the kubernetes cluster that will be registered
         kubeconfig_path (PathLike): path to the kubeconfig file for the cluster to
             register.
-        app_name (PathLike): name of the Application to create.
+        app_name (str): prefix of the unique Application name.
         manifest_path (PathLike, optional): path to the manifest file that should
             be used to create the Application.
         tosca (Union[PathLike, str], optional): path to the TOSCA file or URL that
@@ -294,7 +301,7 @@ def create_simple_environment(
         ],
         0: [
             ApplicationDefinition(
-                name=app_name,
+                name=unique_resource_name(app_name),
                 namespace=app_namespace,
                 manifest_path=manifest_path,
                 tosca=tosca,
@@ -319,6 +326,7 @@ def create_multiple_cluster_environment(
     app_backoff_delay=None,
     app_backoff_limit=None,
     auto_cluster_create=False,
+    app_metric_constraints=None,
 ):
     """Create the resource definitions for a test environment with
     one Application and multiple Clusters.
@@ -333,7 +341,8 @@ def create_multiple_cluster_environment(
             and the label values as values.
         metrics (dict[str, list[WeightedMetric]], optional): mapping between
             Cluster names and metrics for the corresponding Cluster to register.
-        app_name (str, optional): name of the Application to create.
+        app_name (str, optional): prefix of the unique Application name.
+        app_metric_constraints (list[str], optional): cluster metric constraints.
         manifest_path (PathLike, optional): path to the manifest file that
             should be used to create the Application.
         tosca (Union[PathLike, str], optional): path to the TOSCA file or URL that
@@ -396,11 +405,12 @@ def create_multiple_cluster_environment(
     if app_name:
         env[0] = [
             ApplicationDefinition(
-                name=app_name,
+                name=unique_resource_name(app_name),
                 manifest_path=manifest_path,
                 tosca=tosca,
                 csar=csar,
                 constraints=app_cluster_constraints,
+                metric_constraints=app_metric_constraints,
                 migration=app_migration,
                 backoff=app_backoff,
                 backoff_delay=app_backoff_delay,
@@ -421,6 +431,7 @@ def create_default_environment(
     app_backoff_delay=None,
     app_backoff_limit=None,
     auto_cluster_create=False,
+    app_metric_constraints=None,
 ):
     """Create and return a test environment definition with one application and
     len(cluster_names) clusters using default kubeconfig and manifest files.
@@ -436,6 +447,7 @@ def create_default_environment(
 
     Args:
         cluster_names (list[str]): cluster names
+        app_metric_constraints (list[str], optional): cluster metric constraints.
         metrics (dict[str, list[WeightedMetric]], optional):
             Cluster names and their metrics.
         cluster_labels (dict[str, dict[str, str]], optional):
@@ -468,6 +480,7 @@ def create_default_environment(
         app_name=DEFAULT_KUBE_APP_NAME,
         manifest_path=manifest_path,
         app_cluster_constraints=app_cluster_constraints,
+        app_metric_constraints=app_metric_constraints,
         app_migration=app_migration,
         app_backoff=app_backoff,
         app_backoff_delay=app_backoff_delay,

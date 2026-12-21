@@ -103,8 +103,11 @@ class BaseMetricsProviderDefinition(ResourceDefinition, ABC):
     def _get_default_values(self):
         return dict.fromkeys(self._mutable_attributes, None)
 
-    def _get_actual_mutable_attribute_values(self):
-        metrics_provider = self.get_resource()
+    def _matches_definition(self, spec):
+        return spec.get("type") == self.type.value
+
+    def _get_actual_mutable_attribute_values(self, resource=None):
+        metrics_provider = self.get_resource() if resource is None else resource
         return {
             attr: metrics_provider["spec"][self.type.value][attr]
             for attr in self._mutable_attributes
@@ -438,8 +441,8 @@ class BaseMetricDefinition(ResourceDefinition, ABC):
         default_values["mp_metric_name"] = self.name
         return default_values
 
-    def _get_actual_mutable_attribute_values(self):
-        metric = self.get_resource()
+    def _get_actual_mutable_attribute_values(self, resource=None):
+        metric = self.get_resource() if resource is None else resource
         return {
             "allowed_values": metric["spec"]["allowed_values"],
             "min": metric["spec"]["min"],
@@ -532,7 +535,7 @@ class NonExistentMetric(BaseMetricDefinition):
     def _get_default_values(self):
         raise ValueError("This metric does not exist and has no default values.")
 
-    def _get_actual_mutable_attribute_values(self):
+    def _get_actual_mutable_attribute_values(self, resource=None):
         raise ValueError("This metric does not exist and has no mutable attributes.")
 
     def create_resource(self, ignore_verification=False):

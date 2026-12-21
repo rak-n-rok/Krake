@@ -75,6 +75,7 @@ def test_update_application_manifest(k8s_clusters):
 
         # 2. Check that the image version has been changed on the API
         app_details = app.get_resource()
+        deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
 
@@ -83,11 +84,11 @@ def test_update_application_manifest(k8s_clusters):
         # 3. Check that the image version has been changed on the cluster
         expected_image = "registry.k8s.io/echoserver:1.9"
         error_message = (
-            f"The image of the container of deployment {app.name}"
+            f"The image of the container of deployment {deployment_name} "
             f"should have been updated to {expected_image}."
         )
         run(
-            f"kubectl --kubeconfig {kubeconfig_path} get deployment {app.name} -o json",
+            f"kubectl --kubeconfig {kubeconfig_path} get deployment {deployment_name} -o json",
             condition=check_spec_container_image(expected_image, error_message),
         )
 
@@ -98,11 +99,11 @@ def test_update_application_manifest(k8s_clusters):
 
         # 5. Check that the number of replicas has been changed on the cluster
         error_message = (
-            f"The number of replicas of deployment {app.name}"
+            f"The number of replicas of deployment {deployment_name} "
             f"should have been updated to {expected_replicas}."
         )
         run(
-            f"kubectl --kubeconfig {kubeconfig_path} get deployment {app.name} -o json",
+            f"kubectl --kubeconfig {kubeconfig_path} get deployment {deployment_name} -o json",
             condition=check_spec_replicas(expected_replicas, error_message),
         )
 
@@ -490,6 +491,7 @@ def test_update_application_tosca(k8s_clusters, tosca_from, file_server):
         # TODO: Implement better `wait-for the running state` mechanism
         time.sleep(10)  # Wait for TOSCA translations
         app_details = app.get_resource()
+        deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
 
@@ -498,11 +500,11 @@ def test_update_application_tosca(k8s_clusters, tosca_from, file_server):
         # 3. Check that the image version has been changed on the cluster
         expected_image = "registry.k8s.io/echoserver:1.9"
         error_message = (
-            f"The image of the container of deployment {app.name}"
+            f"The image of the container of deployment {deployment_name} "
             f" should have been updated to {expected_image}."
         )
         run(
-            f"kubectl --kubeconfig {kubeconfig_path} get deployment {app.name} -o json",
+            f"kubectl --kubeconfig {kubeconfig_path} get deployment {deployment_name} -o json",
             condition=check_spec_container_image(expected_image, error_message),
         )
 
@@ -513,11 +515,11 @@ def test_update_application_tosca(k8s_clusters, tosca_from, file_server):
 
         # 5. Check that the number of replicas has been changed on the cluster
         error_message = (
-            f"The number of replicas of deployment {app.name}"
+            f"The number of replicas of deployment {deployment_name} "
             f"should have been updated to {expected_replicas}."
         )
         run(
-            f"kubectl --kubeconfig {kubeconfig_path} get deployment {app.name} -o json",
+            f"kubectl --kubeconfig {kubeconfig_path} get deployment {deployment_name} -o json",
             condition=check_spec_replicas(expected_replicas, error_message),
         )
 
@@ -593,6 +595,7 @@ def test_update_application_csar(k8s_clusters, archive_files, file_server):
         # TODO: Implement better `wait-for the running state` mechanism
         time.sleep(10)  # Wait for CSAR translations
         app_details = app.get_resource()
+        deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
 
@@ -601,12 +604,12 @@ def test_update_application_csar(k8s_clusters, archive_files, file_server):
         # 3. Check that the image version has been changed on the cluster
         expected_image = "registry.k8s.io/echoserver:1.9"
         error_message = (
-            f"The image of the container of deployment {app.name}"
+            f"The image of the container of deployment {deployment_name} "
             f" should have been updated to {expected_image}."
         )
         run(
             f"kubectl --kubeconfig {kubeconfig_path}"
-            f" get deployment {app.name} -o json",
+            f" get deployment {deployment_name} -o json",
             condition=check_spec_container_image(expected_image, error_message),
         )
 
@@ -617,12 +620,12 @@ def test_update_application_csar(k8s_clusters, archive_files, file_server):
 
         # 5. Check that the number of replicas has been changed on the cluster
         error_message = (
-            f"The number of replicas of deployment {app.name}"
+            f"The number of replicas of deployment {deployment_name} "
             f"should have been updated to {expected_replicas}."
         )
         run(
             f"kubectl --kubeconfig {kubeconfig_path}"
-            f" get deployment {app.name} -o json",
+            f" get deployment {deployment_name} -o json",
             condition=check_spec_replicas(expected_replicas, error_message),
         )
 
@@ -695,6 +698,7 @@ def test_update_manifest_application_by_tosca(k8s_clusters, tosca_from, file_ser
         # TODO: Implement better `wait-for the running state` mechanism
         time.sleep(10)  # Wait for TOSCA translations
         app_details = app.get_resource()
+        deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
 
@@ -703,11 +707,11 @@ def test_update_manifest_application_by_tosca(k8s_clusters, tosca_from, file_ser
         # 3. Check that the image version has been changed on the cluster
         expected_image = "registry.k8s.io/echoserver:1.9"
         error_message = (
-            f"The image of the container of deployment {app.name}"
+            f"The image of the container of deployment {deployment_name} "
             f" should have been updated to {expected_image}."
         )
         run(
-            f"kubectl --kubeconfig {kubeconfig_path} get deployment {app.name} -o json",
+            f"kubectl --kubeconfig {kubeconfig_path} get deployment {deployment_name} -o json",
             condition=check_spec_container_image(expected_image, error_message),
         )
 
@@ -718,11 +722,11 @@ def test_update_manifest_application_by_tosca(k8s_clusters, tosca_from, file_ser
 
         # 5. Check that the number of replicas has been changed on the cluster
         error_message = (
-            f"The number of replicas of deployment {app.name}"
+            f"The number of replicas of deployment {deployment_name} "
             f"should have been updated to {expected_replicas}."
         )
         run(
-            f"kubectl --kubeconfig {kubeconfig_path} get deployment {app.name} -o json",
+            f"kubectl --kubeconfig {kubeconfig_path} get deployment {deployment_name} -o json",
             condition=check_spec_replicas(expected_replicas, error_message),
         )
 
@@ -791,6 +795,7 @@ def test_update_manifest_application_by_csar(k8s_clusters, archive_files, file_s
         # TODO: Implement better `wait-for the running state` mechanism
         time.sleep(10)  # Wait for CSAR translations
         app_details = app.get_resource()
+        deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
 
@@ -799,12 +804,12 @@ def test_update_manifest_application_by_csar(k8s_clusters, archive_files, file_s
         # 3. Check that the image version has been changed on the cluster
         expected_image = "registry.k8s.io/echoserver:1.9"
         error_message = (
-            f"The image of the container of deployment {app.name}"
+            f"The image of the container of deployment {deployment_name} "
             f" should have been updated to {expected_image}."
         )
         run(
             f"kubectl --kubeconfig {kubeconfig_path} "
-            f"get deployment {app.name} -o json",
+            f"get deployment {deployment_name} -o json",
             condition=check_spec_container_image(expected_image, error_message),
         )
 
@@ -815,11 +820,11 @@ def test_update_manifest_application_by_csar(k8s_clusters, archive_files, file_s
 
         # 5. Check that the number of replicas has been changed on the cluster
         error_message = (
-            f"The number of replicas of deployment {app.name}"
+            f"The number of replicas of deployment {deployment_name} "
             f"should have been updated to {expected_replicas}."
         )
         run(
             f"kubectl --kubeconfig {kubeconfig_path} "
-            f"get deployment {app.name} -o json",
+            f"get deployment {deployment_name} -o json",
             condition=check_spec_replicas(expected_replicas, error_message),
         )
