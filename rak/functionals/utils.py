@@ -3,6 +3,7 @@ import logging
 import os
 import subprocess
 import time
+import uuid
 from dataclasses import MISSING
 
 from deepdiff import DeepDiff
@@ -13,6 +14,29 @@ KRAKE_HOMEDIR = "/home/krake"
 ROK_INSTALL_DIR = f"{KRAKE_HOMEDIR}/.local/bin"
 STICKINESS_WEIGHT = 0.1
 DEFAULT_NAMESPACE = "system:admin"
+# Seconds between two polls of a Krake resource.
+POLL_INTERVAL = 2
+# Seconds allowed for a create, register or state wait.
+DEFAULT_WAIT_DELAY = 180
+# Seconds allowed for cascade deletion to finish.
+DEFAULT_DELETION_DELAY = 180
+# Seconds spent retrying HTTP 500 and etcd timeout responses.
+TRANSIENT_TIMEOUT = 90
+# A single observation allows one CLI round trip, including the etcd request.
+SINGLE_PROBE_TIMEOUT = 10
+TRANSIENT_MARKERS = (
+    "INTERNAL_SERVER_ERROR",
+    "internal-server-error",
+    "request timed out",
+    "etcdserver:",
+    "500 Server Error",
+    '"status": 500',
+    '"status":500',
+)
+ALREADY_EXISTS_MARKERS = (
+    "RESOURCE_ALREADY_EXISTS",
+    "resource-already-exists",
+)
 
 
 class Singleton(object):
@@ -52,9 +76,10 @@ class Response(object):
         returncode (int): Return code of the command
     """
 
-    def __init__(self, output, returncode):
+    def __init__(self, output, returncode, transient_retries=0):
         self.output = output
         self.returncode = returncode
+        self.transient_retries = transient_retries
         self._json = MISSING  # Cache parsed JSON output
 
     @property
@@ -64,8 +89,81 @@ class Response(object):
             self._json = json.loads(self.output)
         return self._json
 
+    @property
+    def summary(self):
+        """Describe the result without logging credentials, manifests or CLI arguments."""
+        details = [f"exit code {self.returncode}"]
+        try:
+            body = self.json
+        except json.JSONDecodeError:
+            body = None
+        if isinstance(body, dict):
+            status = body.get("status")
+            if isinstance(status, int):
+                details.append(f"HTTP {status}")
+                title = body.get("title")
+                if isinstance(title, str) and title.isupper() and title.isidentifier():
+                    details.append(title)
+            elif isinstance(status, dict):
+                details.append(f"state={status.get('state')}")
+            metadata = body.get("metadata")
+            if isinstance(metadata, dict) and metadata.get("deleted"):
+                details.append(f"pending deletion, finalizers={metadata.get('finalizers')}")
+        elif isinstance(body, list):
+            details.append(f"{len(body)} items")
+        elif is_transient_api_failure(self):
+            details.append("HTTP 500 or etcd timeout")
+        return ", ".join(details)
 
-def run(command, retry=10, interval=1, condition=None, input=None, env_vars=None):
+
+def unique_resource_name(prefix):
+    """Return ``prefix`` plus a short unique suffix.
+
+    The Kubernetes workload name still comes from the manifest. The suffix
+    keeps the Krake resource name distinct from leftovers of earlier tests.
+
+    Args:
+        prefix (str): stable name prefix, for example ``echo-demo``.
+
+    Returns:
+        str: unique resource name.
+    """
+    return f"{prefix}-{uuid.uuid4().hex[:8]}"
+
+
+def is_transient_api_failure(response):
+    """Return True if ``response`` is a temporary Krake API or etcd failure.
+
+    Args:
+        response (Response): command response from ``krakectl`` or another CLI.
+    """
+    if response.returncode == 0:
+        return False
+    output = response.output or ""
+    return any(marker in output for marker in TRANSIENT_MARKERS)
+
+
+def is_resource_already_exists(response):
+    """Return True if the API rejected a create because the resource exists.
+
+    Args:
+        response (Response): command response from ``krakectl``.
+    """
+    if response.returncode == 0:
+        return False
+    output = response.output or ""
+    return any(marker in output for marker in ALREADY_EXISTS_MARKERS)
+
+
+def run(
+    command,
+    retry=10,
+    interval=POLL_INTERVAL,
+    condition=None,
+    input=None,
+    env_vars=None,
+    timeout=None,
+):
     """Runs a subprocess
 
     This function runs the provided ``command`` in a subprocess.
@@ -80,6 +178,10 @@ def run(command, retry=10, interval=1, condition=None, input=None, env_vars=None
     - The ``retry`` and ``interval`` arguments control respectively the number
       of retries the function should attempt before raising an
       `AssertionError`, and the number of seconds to wait between each retry.
+    - A positive ``timeout`` replaces the attempt count with a single deadline
+      for commands, sleeps and conditions. Zero permits one bounded probe.
+    - Without a deadline, transient API failures have a separate time budget.
+      ``retry=0`` disables all retries. An API outage never satisfies a condition.
 
     The signature of ``condition`` is:
 
@@ -87,9 +189,6 @@ def run(command, retry=10, interval=1, condition=None, input=None, env_vars=None
 
         :param Response response: The command response.
         :raises AssertionError: Raised when the condition is not met.
-
-    Note that is doesn't make sense to provide a ``condition`` without a
-    ``retry``. One should rather test this condition in the calling function.
 
     Args:
         command (list): The command to run
@@ -100,6 +199,7 @@ def run(command, retry=10, interval=1, condition=None, input=None, env_vars=None
         env_vars (dict[str, str], optional): key-value pairs of additional environment
             variables that need to be set. ROK_INSTALL_DIR will always be added
             to the PATH.
+        timeout (int, optional): Wall-clock seconds allowed for condition retries.
 
     Returns:
         Response: The output and return code of the provided command
@@ -137,42 +237,73 @@ def run(command, retry=10, interval=1, condition=None, input=None, env_vars=None
     if isinstance(command, str):
         command = command.split()
 
-    logger.debug(f"Running: {command}")
-
     env = os.environ.copy()
     if env_vars:
         env.update(env_vars)
     env["PATH"] = f"{ROK_INSTALL_DIR}:{env['PATH']}"
+    executable = os.path.basename(command[0])
+    started = time.monotonic()
+    if timeout is not None and timeout < 0:
+        raise ValueError("timeout must not be negative")
+    deadline = started + timeout if timeout else None
+    transient_deadline = deadline if deadline is not None else started + TRANSIENT_TIMEOUT
+    transient_retries = 0
+    attempts_left = retry
+    limit = deadline
+    error = None
     while True:
-        process = subprocess.run(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            env=env,
-            input=input,
-        )
-
-        response = Response(process.stdout.decode(), process.returncode)
-
-        # If no condition has been given to check, simply return the response
-        if condition is None:
-            logger.debug(f"Response from the command: \n{response.output}")
-            return response
-
+        remaining = limit - time.monotonic() if limit is not None else None
+        if remaining is not None and remaining <= 0:
+            raise error or AssertionError(f"{executable} exceeded its deadline")
+        command_timeout = SINGLE_PROBE_TIMEOUT if timeout == 0 else TRANSIENT_TIMEOUT
         try:
-            condition(response)
-            # If condition is met, return the response
-            logger.debug(f"Response from the command: \n{response.output}")
-            return response
-        except AssertionError:
-            # If condition is not met, decrease the amount of retries and sleep
-            logger.debug("Provided condition is not met")
-            retry -= 1
-            if retry <= 0:
-                # All retries have failed
-                raise
-            logger.debug("Going to sleep... will retry")
-            time.sleep(interval)
+            process = subprocess.run(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                input=input,
+                timeout=remaining if remaining is not None else command_timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"{executable} exceeded its command deadline") from None
+
+        response = Response(process.stdout.decode(), process.returncode, transient_retries)
+        if is_transient_api_failure(response):
+            limit = transient_deadline
+            error = AssertionError(
+                f"{executable}: transient API failure ({response.summary})"
+            )
+            transient_retries += 1
+            logger.warning("%s", error)
+        else:
+            limit = deadline
+            try:
+                if condition is not None:
+                    condition(response)
+                return response
+            except AssertionError as exc:
+                error = exc
+            except (ValueError, RuntimeError, KeyError) as exc:
+                if response.returncode == 0:
+                    raise
+                error = AssertionError(
+                    f"{executable}: unreadable response ({response.summary}, "
+                    f"{type(exc).__name__})"
+                )
+            attempts_left -= 1
+            if deadline is None and attempts_left <= 0:
+                raise error
+
+        if retry <= 0 or timeout == 0:
+            raise error
+        delay = interval
+        if limit is not None:
+            remaining = limit - time.monotonic()
+            if remaining <= 0:
+                raise error
+            delay = min(delay, remaining)
+        time.sleep(delay)
 
 
 def check_app_state(state, error_message, reason=None):
@@ -224,11 +355,10 @@ def check_cluster_created_and_up(error_message="", expected_state="ONLINE"):
                 f"Unable to observe cluster in an {expected_state} state. "
                 f"Observed: {observed_state}."
             )
-            assert observed_state == expected_state, \
-                err_msg_fmt.format(details=details) + "| " + json.dumps(cluster_details)
+            assert observed_state == expected_state, err_msg_fmt.format(details=details)
 
         except (KeyError, json.JSONDecodeError) as e:
-            raise RuntimeError(err_msg_fmt % {"details": str(e)})
+            raise RuntimeError(err_msg_fmt.format(details=e)) from e
 
     return validate
 
@@ -251,23 +381,23 @@ def check_app_created_and_up(error_message="", expected_state="RUNNING"):
                 f"Observed: {observed_state}."
             )
             assert observed_state == expected_state, \
-                err_msg_fmt.format(details=details) + " | " + json.dumps(app_details)
+                err_msg_fmt.format(details=details)
 
             if expected_state == "RUNNING":
                 details = (
                     f"App was in {expected_state} state but its running_on "
                     f"was {observed_running_on}."
                 )
-                assert observed_running_on, err_msg_fmt % {"details": details}
+                assert observed_running_on, err_msg_fmt.format(details=details)
 
                 details = (
                     f"App was in {expected_state} state but its scheduled_to "
                     f"was {observed_scheduled_to}."
                 )
-                assert observed_scheduled_to, err_msg_fmt % {"details": details}
+                assert observed_scheduled_to, err_msg_fmt.format(details=details)
 
         except (KeyError, json.JSONDecodeError) as e:
-            raise ValueError(err_msg_fmt % {"details": str(e)})
+            raise ValueError(err_msg_fmt.format(details=e)) from e
 
     return validate
 
@@ -411,7 +541,7 @@ def check_response_content(error_message, content):
         # in the `content` as the `content` could be a subset of `observed_content`
         diff.pop("dictionary_item_removed", None)
 
-        assert not diff, error_message + "\n" + str(diff)
+        assert not diff, f"{error_message} (differences: {', '.join(diff)})"
 
     return validate
 
@@ -442,7 +572,7 @@ def check_return_code(error_message, expected_code=0):
             f" Observed return code: {response.returncode}."
         )
         assert response.returncode == expected_code, (
-            str(response.output) + error_message + details
+            f"{error_message}{details} ({response.summary})"
         )
 
     return validate
@@ -487,7 +617,7 @@ def check_empty_list(error_message):
         try:
             assert (
                 response.json == []
-            ), f"{error_message}\nList items: {str(response.json)}"
+            ), f"{error_message} ({response.summary})"
         except json.JSONDecodeError as e:
             raise ValueError(error_message) from e
 
@@ -553,10 +683,7 @@ def check_resource_deleted(error_message):
     """
 
     def validate(response):
-        # assert response.returncode == 1
-        assert any(
-            [msg in response.output for msg in ("NOT_FOUND_ERROR", "NotFound")]
-        ), error_message + str(response.output)
+        assert _is_not_found(response), f"{error_message} ({response.summary})"
 
     return validate
 
@@ -682,21 +809,36 @@ def check_resource_container_health(container_health, error_message):
             of the current function.
 
     Raises:
-        AssertionError: if the return code doesn't equal 1 or the response message
-            contains 'not found'
+        AssertionError: if the deployment has not reached the expected replica counts.
     """
 
     def validate(response):
-        try:
-            # Kubernetes omits status.readyReplicas while no replica is ready.
-            ready_replicas = response.json["status"].get("readyReplicas", 0)
-            assert container_health.desired_pods == \
-                response.json["spec"]["replicas"]
-            assert container_health.running_pods == ready_replicas
-        except Exception as e:
-            assert False, error_message + " | Error: " + str(e)
+        assert response.returncode == 0, f"{error_message} ({response.summary})"
+        deployment = response.json
+        # Kubernetes omits status.readyReplicas while no replica is ready.
+        status = deployment.get("status") or {}
+        ready = status.get("readyReplicas", 0)
+        desired = deployment["spec"].get("replicas", 1)
+        generation = deployment.get("metadata", {}).get("generation", 0)
+        assert status.get("observedGeneration", 0) >= generation, error_message
+        assert (desired, ready) == (
+            container_health.desired_pods,
+            container_health.running_pods,
+        ), f"{error_message} Desired: {desired}, ready: {ready}"
 
     return validate
+
+
+def _is_not_found(response):
+    if response.returncode == 0:
+        return False
+    try:
+        problem = response.json
+    except json.JSONDecodeError:
+        return "(NotFound)" in response.output or response.output.startswith("404 ")
+    return isinstance(problem, dict) and (
+        problem.get("status") == 404 or problem.get("title") == "NOT_FOUND_ERROR"
+    )
 
 
 def allow_404(response):
@@ -710,11 +852,8 @@ def allow_404(response):
         AssertionError: if the response failed, but not from a "404" error.
 
     """
-    error_message = (
-        f"The response got an error code different from 404: {response.output}"
-    )
     if response.returncode != 0:
-        assert "404" in response.output, error_message
+        assert _is_not_found(response), f"Expected success or 404 ({response.summary})"
 
 
 def check_http_code_in_output(http_code, error_message=None):
@@ -739,7 +878,7 @@ def check_http_code_in_output(http_code, error_message=None):
         if message is None:
             message = (
                 f"The response got an HTTP code different"
-                f"from {http_code}: {response.output}"
+                f"from {http_code}: {response.summary}"
             )
         assert str(http_code) in response.output, message
 
