@@ -4,16 +4,23 @@ import time
 from abc import ABC, abstractmethod
 from enum import Enum
 
+import yaml
+
 from functionals.utils import (
     run,
-    check_resource_exists,
     check_cluster_created_and_up,
     check_app_running_on,
     check_app_created_and_up,
     check_return_code,
     check_resource_deleted,
     allow_404,
+    is_resource_already_exists,
     DEFAULT_NAMESPACE,
+    DEFAULT_WAIT_DELAY,
+    DEFAULT_DELETION_DELAY,
+    POLL_INTERVAL,
+    TRANSIENT_TIMEOUT,
+    logger,
 )
 
 
@@ -57,6 +64,7 @@ class ResourceDefinition(ABC):
         self.name = name
         self.namespace = namespace
         self.kind = kind
+        self.created = False
         self._mutable_attributes = self._get_mutable_attributes()
         self._update_behavior = {}
 
@@ -86,7 +94,7 @@ class ResourceDefinition(ABC):
         pass
 
     @abstractmethod
-    def _get_actual_mutable_attribute_values(self):
+    def _get_actual_mutable_attribute_values(self, resource=None):
         """Retrieve the attributes returned by self._get_mutable_attributes() from the
         actual resource.
 
@@ -97,24 +105,45 @@ class ResourceDefinition(ABC):
         """
         pass
 
+    def _create_or_adopt(self, command, error_message, ignore_verification):
+        """Claim a successful write or verify a conflicting retry against one snapshot."""
+        self.created = False
+        response = run(command, timeout=TRANSIENT_TIMEOUT)
+        if response.returncode == 0:
+            # A subsequent verification failure still requires cleanup.
+            self.created = True
+            self._set_default_values()
+            if not ignore_verification:
+                self._verify_resource()
+            return
+        if not response.transient_retries or not is_resource_already_exists(response):
+            raise AssertionError(f"{error_message} ({response.summary})")
+
+        existing = self.get_resource()
+        metadata = existing["metadata"]
+        if (
+            metadata["name"] != self.name
+            or metadata.get("namespace") != self.namespace
+            or metadata.get("deleted") is not None
+            or not self._matches_definition(existing["spec"])
+        ):
+            raise AssertionError(f"{error_message} Conflicting resource after retry.")
+        self._set_default_values()
+        self._verify_resource(existing)
+        self.created = True
+        logger.warning("Confirmed %s %s after a transient write failure", self.kind, self.name)
+
+    def _matches_definition(self, spec):
+        """Metric definitions are checked through their mutable attributes."""
+        return True
+
     def create_resource(self, ignore_verification=False, wait=False):
         """Create the resource."""
         # Create the actual resource based on the initial values of this
         # ResourceDefinition, since these are the values which should be used
         # for the creation.
         error_message = f"The {self.kind} {self.name} could not be created."
-        run(self.creation_command(wait), condition=check_return_code(error_message))
-
-        # Update this ResourceDefinition with the default values of all mutable
-        # attributes for which none was provided. It is important to do this after
-        # creating the actual resource since we otherwise would create the resource
-        # with the default values, which would be unintended by the test methods.
-        self._set_default_values()
-
-        # Verify that the attributes of the actual resource and this ResourceDefinition
-        # are equal.
-        if not ignore_verification:
-            self._verify_resource()
+        self._create_or_adopt(self.creation_command(wait), error_message, ignore_verification)
 
     def _set_default_values(self):
         """Checks which attributes of this resource definition have not yet been set
@@ -146,7 +175,7 @@ class ResourceDefinition(ABC):
         """
         pass
 
-    def check_created(self, delay=60, expected_state=None):
+    def check_created(self, delay=DEFAULT_WAIT_DELAY, expected_state=None):
         """Run the command for checking if the resource has been created.
 
         Args:
@@ -158,8 +187,8 @@ class ResourceDefinition(ABC):
         run(
             self.get_command(),
             condition=self.creation_acceptance_criteria(expected_state=expected_state),
-            interval=1,
-            retry=delay,
+            interval=POLL_INTERVAL,
+            timeout=delay,
         )
 
     @abstractmethod
@@ -177,8 +206,12 @@ class ResourceDefinition(ABC):
     def delete_resource(self, wait=False):
         """Delete the resource."""
         # The 404 HTTP code is allowed for the cases where the resource has been deleted
-        # during the test.
-        run(self.delete_command(wait), condition=allow_404)
+        # during the test. Temporary API failures are retried by ``run``.
+        run(
+            self.delete_command(wait),
+            condition=allow_404,
+            timeout=DEFAULT_DELETION_DELAY,
+        )
 
     @abstractmethod
     def delete_command(self, wait):
@@ -189,7 +222,7 @@ class ResourceDefinition(ABC):
         """
         pass
 
-    def check_deleted(self, delay=60):
+    def check_deleted(self, delay=DEFAULT_DELETION_DELAY):
         """Run the command for checking if the resource has been deleted.
 
         Args:
@@ -199,8 +232,8 @@ class ResourceDefinition(ABC):
         run(
             self.get_command(),
             condition=self.deletion_acceptance_criteria(),
-            interval=1,
-            retry=delay,
+            interval=POLL_INTERVAL,
+            timeout=delay,
         )
 
     def deletion_acceptance_criteria(self, error_message=None):
@@ -218,7 +251,7 @@ class ResourceDefinition(ABC):
             )
         return check_resource_deleted(error_message=error_message)
 
-    def get_resource(self):
+    def get_resource(self, timeout=TRANSIENT_TIMEOUT):
         """Get the resource by executing the krakectl cli command.
 
         Returns:
@@ -226,7 +259,13 @@ class ResourceDefinition(ABC):
                 executed command returned by self.get_command().
         """
 
-        response = run(self.get_command())
+        response = run(
+            self.get_command(),
+            condition=check_return_code(
+                f"The {self.kind} {self.name} could not be read."
+            ),
+            timeout=timeout,
+        )
         return response.json
 
     @abstractmethod
@@ -263,12 +302,9 @@ class ResourceDefinition(ABC):
                 msg = f"'{attr}' is not an attribute of {self.__class__.__name__}"
                 assert hasattr(self, attr), msg
                 attributes.update({attr: attr_val})
-        msg = (
-            f"The mutable attributes of {self.__class__.__name__} "
-            f"({self._mutable_attributes.sort()}) "
-            f"are not equal to the update parameters ({list(attributes.keys()).sort()})"
+        assert attributes.keys() <= set(self._mutable_attributes), (
+            f"Unknown update parameters: {attributes.keys() - set(self._mutable_attributes)}"
         )
-        assert self._mutable_attributes.sort() == list(attributes.keys()).sort(), msg
         # update this ResourceDefinition object
         self._update_resource_definition(attributes, update_behavior)
 
@@ -297,43 +333,21 @@ class ResourceDefinition(ABC):
         Raises:
             AssertionError: if the update is empty
         """
-        # For each attribute in 'attributes', set the corresponding attribute of this
-        # ResourceDefinition object.
-        empty_update = True
+        assert any(value is not None for value in attributes.values()), "Empty update"
+        append_flags = {
+            "labels": "--remove-existing-labels",
+            "cluster_label_constraints": "--remove-existing-label-constraints",
+            "cluster_metric_constraints": "--remove-existing-metric-constraints",
+        }
         for attr, attr_val in attributes.items():
             if attr_val is None:
                 continue
-            empty_update = False
-
-        # if values shall be appended the current value needs to be fetched
-        if (attr == "labels" in attributes and not                                  \
-                "--remove-existing-labels" in update_behavior) or                   \
-           (attr == "cluster_label_constraints" in attributes and not               \
-                "--remove-existing-label-constraints" in update_behavior) or        \
-           (attr == "cluster_resource_constraints" in attributes and not            \
-                "--remove-existing-resource-constraints" in update_behavior) or     \
-           (attr == "cluster_metric_constraints" in attributes and not              \
-                "--remove-existing-metric-constraints" in update_behavior) or       \
-            (attr == "metric" in attributes and not                                 \
-                "--remove-existing-metrics" in update_behavior) or                  \
-            (attr == "cloud_label_constraints" in attributes and not                \
-                "--remove-existing-cloud-label-constraints" in update_behavior) or  \
-            (attr == "cloud_metric_constraints" in attributes and not               \
-                "--remove-existing-cloud-metric-constraints" in update_behavior):
-            attr_update = getattr(self, attr)
-            attr_update.update(attr_val)
-            setattr(self, attr, attr_update)
-
-        else:
+            if attr in append_flags and append_flags[attr] not in update_behavior:
+                current = getattr(self, attr)
+                attr_val = current | attr_val if isinstance(current, dict) else current + attr_val
             setattr(self, attr, attr_val)
 
-        msg = (
-            "We were asked to update 0 of the mutable attributes. "
-            "Empty updates are not allowed."
-        )
-        assert not empty_update, msg
-
-    def _verify_resource(self):
+    def _verify_resource(self, resource=None):
         """Verify that the values of the mutable attributes of this ResourceDefinition
         are equal to the values of the attributes of the actual resource.
 
@@ -349,20 +363,11 @@ class ResourceDefinition(ABC):
             expected[attr] = getattr(self, attr)
 
         # get the attributes from the actual resource
-        observed = self._get_actual_mutable_attribute_values()
-        msg = (
-            f"Mutable attributes of the {self.__class__.__name__} "
-            f"({self._mutable_attributes.sort()}) "
-            f"are not equal to the observed ({list(observed.keys()).sort()})"
-        )
-        assert self._mutable_attributes.sort() == list(observed.keys()).sort(), msg
+        observed = self._get_actual_mutable_attribute_values(resource)
+        assert expected.keys() == observed.keys(), "Unexpected resource attributes"
 
         for attr in expected:
-            msg = (
-                f"The attribute {attr} of the {self.kind} {self.name} was not "
-                f"equal to the one of the actual resource. ResourceDefinition: "
-                f"{expected}. Actual resource: {observed}."
-            )
+            msg = f"Unexpected {attr} for {self.kind} {self.name}"
             assert self.attribute_is_equal(attr, expected[attr], observed[attr]), msg
 
     def attribute_is_equal(self, attr_name, expected, observed):
@@ -445,12 +450,7 @@ class ResourceDefinition(ABC):
 
     @staticmethod
     def _get_auto_cluster_create_options(auto_cluster_create):
-        if auto_cluster_create is not None:
-            return ResourceDefinition._get_flag_str_options(
-                "--auto_cluster_create", ""
-            )
-        else:
-            return ""
+        return ["--auto-cluster-create"] if auto_cluster_create else []
 
     @staticmethod
     def _get_namespace_options(namespace):
@@ -478,6 +478,8 @@ class ResourceDefinition(ABC):
         """
         if not values:
             return []
+        if isinstance(values, str):
+            return [flag, values]
         return list(itertools.chain(*[[flag, val] for val in values]))
 
     def get_labels(self):
@@ -504,6 +506,7 @@ class ApplicationDefinition(ResourceDefinition):
             create the Application.
         constraints (list[str], optional): list of cluster label constraints
             to use for the creation of the application.
+        metric_constraints (list[str], optional): cluster metric constraints.
         labels (dict[str, str]): dict of application labels and their values
         hooks (list[str]): list of hooks name to apply to the application.
         migration (bool, optional): migration flag indicating whether the
@@ -528,6 +531,7 @@ class ApplicationDefinition(ResourceDefinition):
         backoff_delay=None,
         backoff_limit=None,
         auto_cluster_create=False,
+        metric_constraints=None,
     ):
         super().__init__(name=name, kind=ResourceKind.APPLICATION, namespace=namespace)
         assert (
@@ -540,6 +544,7 @@ class ApplicationDefinition(ResourceDefinition):
         self.tosca = tosca
         self.csar = csar
         self.cluster_label_constraints = constraints or []
+        self.cluster_metric_constraints = metric_constraints or []
         self.labels = labels or {}
         self.hooks = hooks or []
         self.migration = migration
@@ -557,13 +562,15 @@ class ApplicationDefinition(ResourceDefinition):
 
     def _get_mutable_attributes(self):
         return [
-            "cluster_label_constraints", "labels", "migration",
+            "cluster_label_constraints", "cluster_metric_constraints",
+            "labels", "migration", "auto_cluster_create",
             "backoff", "backoff_delay", "backoff_limit"
         ]
 
     def _get_default_values(self):
         defaults = dict.fromkeys(self._mutable_attributes)
         defaults.update({"cluster_label_constraints": []})
+        defaults.update({"cluster_metric_constraints": []})
         defaults.update({"labels": {}})
         defaults.update({"migration": True})
         defaults.update({"backoff": 1})
@@ -572,9 +579,23 @@ class ApplicationDefinition(ResourceDefinition):
         defaults.update({"auto_cluster_create": False})
         return defaults
 
-    def _get_actual_mutable_attribute_values(self):
-        app = self.get_resource()
+    def _matches_definition(self, spec):
+        if sorted(spec.get("hooks", [])) != sorted(self.hooks):
+            return False
+        if self.manifest_path:
+            with open(self.manifest_path) as manifest:
+                return spec["manifest"] == list(yaml.safe_load_all(manifest))
+        if self.csar:
+            return spec.get("csar") == self.csar
+        if self.tosca.startswith("http"):
+            return spec.get("tosca") == self.tosca
+        with open(self.tosca) as template:
+            return spec.get("tosca") == yaml.safe_load(template)
+
+    def _get_actual_mutable_attribute_values(self, resource=None):
+        app = self.get_resource() if resource is None else resource
         return {
+            "cluster_metric_constraints": app["spec"]["constraints"]["cluster"]["metrics"],
             "cluster_label_constraints": app["spec"]["constraints"]["cluster"][
                 "labels"
             ],
@@ -609,6 +630,7 @@ class ApplicationDefinition(ResourceDefinition):
         cmd += self._get_cluster_label_constraint_options(
             self.cluster_label_constraints
         )
+        cmd += self._get_flag_str_options("-M", self.cluster_metric_constraints)
         cmd += self._get_label_options(self.labels)
         cmd += self._get_hook_params(self.hooks)
 
@@ -671,7 +693,7 @@ class ApplicationDefinition(ResourceDefinition):
         if "complete" in hooks:
             hook_params.append("--hook-complete")
         if "shutdown" in hooks:
-            hook_params.append("--hook-shutdown")
+            hook_params.extend(["--hook-shutdown", "60"])
 
         return hook_params
 
@@ -705,7 +727,8 @@ class ApplicationDefinition(ResourceDefinition):
         migration=None,
         labels=None,
         observer_schema_path=None,
-        update_behavior=None
+        update_behavior=None,
+        cluster_metric_constraints=None,
     ):
         """Get a command for updating the application.
 
@@ -725,6 +748,7 @@ class ApplicationDefinition(ResourceDefinition):
         """
         cmd = f"krakectl kube app update {self.name}".split()
         cmd += self._get_cluster_label_constraint_options(cluster_label_constraints)
+        cmd += self._get_flag_str_options("-M", cluster_metric_constraints)
         cmd += self._get_label_options(labels)
         if migration is not None:
             cmd += [self._get_migration_flag(migration)]
@@ -762,10 +786,8 @@ class ApplicationDefinition(ResourceDefinition):
         """Run the command for checking that the application is running on the
         specified cluster.
 
-        The first check occurs after `after_delay` seconds, and rechecks for
-        `within` seconds every
-        second until the application was observed to run on the cluster
-        `cluster_name`.
+        The first check occurs after `after_delay` seconds. A zero `within`
+        requests a single observation.
 
         An AssertionError is raised if the application is not running on cluster
         `cluster_name` within `within` seconds of the first check.
@@ -785,12 +807,12 @@ class ApplicationDefinition(ResourceDefinition):
             )
         if after_delay:
             time.sleep(after_delay)
-        run(
+        return run(
             self.get_command(),
-            retry=within,
-            interval=1,
+            timeout=within,
+            interval=POLL_INTERVAL,
             condition=check_app_running_on(cluster_name, error_message),
-        )
+        ).json
 
     def get_command(self):
         return f"krakectl kube app get {self.name} -o json -n {self.namespace}".split()
@@ -936,8 +958,14 @@ class ClusterDefinition(ResourceDefinition):
         defaults.update({"backoff_limit": -1})
         return defaults
 
-    def _get_actual_mutable_attribute_values(self):
-        cluster = self.get_resource()
+    def _matches_definition(self, spec):
+        with open(self.kubeconfig_path) as stream:
+            config = yaml.safe_load(stream)
+        expected = next(c for c in config["clusters"] if c["name"] == self.name)
+        return spec["kubeconfig"]["clusters"] == [expected]
+
+    def _get_actual_mutable_attribute_values(self, resource=None):
+        cluster = self.get_resource() if resource is None else resource
         return {
             "labels": cluster["metadata"]["labels"],
             "metrics": cluster["spec"]["metrics"],
@@ -951,12 +979,9 @@ class ClusterDefinition(ResourceDefinition):
     def register_resource(self, wait=False, ignore_verification=False):
         """Register the resource."""
         error_message = f"The {self.kind} {self.name} could not be registered."
-        run(self.register_command(wait), condition=check_return_code(error_message))
-        self._set_default_values()
-        if not ignore_verification:
-            self._verify_resource()
+        self._create_or_adopt(self.register_command(wait), error_message, ignore_verification)
 
-    def check_registered(self, delay=60):
+    def check_registered(self, delay=DEFAULT_WAIT_DELAY, expected_state=None):
         """Run the command for checking if the resource has been registered.
 
         Args:
@@ -965,9 +990,9 @@ class ClusterDefinition(ResourceDefinition):
         """
         run(
             self.get_command(),
-            condition=self.register_acceptance_criteria(),
-            interval=1,
-            retry=delay,
+            condition=self.creation_acceptance_criteria(expected_state=expected_state),
+            interval=POLL_INTERVAL,
+            timeout=delay,
         )
 
     def register_command(self, wait):
