@@ -23,6 +23,9 @@ from functionals.utils import (
     check_spec_container_image,
     check_spec_replicas,
     check_http_code_in_output,
+    check_app_created_and_up,
+    DEFAULT_WAIT_DELAY,
+    POLL_INTERVAL,
 )
 from functionals.environment import (
     CLUSTERS_CONFIGS,
@@ -374,19 +377,19 @@ def test_update_no_changes_tosca(k8s_clusters, tosca_from, file_server):
         )
 
 
-def test_update_no_changes_csar(k8s_clusters, archive_files, file_server):
-    """Update the Application with the same CSAR defined by a URL.
+def test_update_application_same_csar(k8s_clusters, archive_files, file_server):
+    """Re-apply the same CSAR URL to a running Application.
 
-    As the update does not change any field of the resources,
-    the update should be rejected.
-
-    The Application is updated with CSAR, that points to the
-    same application definition. It should return an HTTP 400 error code.
+    ``krakectl kube app update --url`` clears the translated manifest so the
+    controller fetches the archive again. After the Application is RUNNING,
+    that empty manifest is a spec change, so the API accepts the update.
+    The Application can stay RUNNING while the controller translates the CSAR
+    again, so the test waits until the manifest is populated.
 
     Args:
         k8s_clusters (list[PathLike]): a list of paths to kubeconfig files.
         archive_files (callable): Callable that archives given files to
-          the ZIP archive.test_update_application_tosca
+          the ZIP archive.
         file_server (callable): Callable that starts a http server with an endpoint to
           get the given file.
 
@@ -415,11 +418,27 @@ def test_update_no_changes_csar(k8s_clusters, archive_files, file_server):
 
     with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
-        # "Update" the Application with CSAR that contains
-        # the same definition
+        error_message = (
+            f"The Application {app.name} could not be updated with the same CSAR."
+        )
         run(
             f"krakectl kube app update {app.name} --url {csar_url}",
-            condition=check_http_code_in_output(400),
+            condition=check_return_code(error_message),
+        )
+
+        def check_csar_retranslated(response):
+            check_app_created_and_up(error_message)(response)
+            details = response.json
+            assert details["spec"]["csar"] == csar_url, error_message
+            assert details["spec"]["manifest"], (
+                f"{error_message} The translated manifest is still empty."
+            )
+
+        run(
+            app.get_command(),
+            condition=check_csar_retranslated,
+            interval=POLL_INTERVAL,
+            timeout=DEFAULT_WAIT_DELAY,
         )
 
 
