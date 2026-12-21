@@ -20,7 +20,6 @@ import re
 import sys
 import requests
 from minio import Minio
-from minio.error import S3Error
 
 import minio_client as minio_c
 
@@ -271,12 +270,11 @@ def run_test_harness(local_path, logger, s3_client):
         token = os.getenv(token_env)
 
         print(endpoint, flush=True)
-        print(token, flush=True)
 
         response = requests.put(
             endpoint, verify=ca, json={"token": token}, cert=cert_and_key
         )
-        assert response.status_code == 200, f"Error in response: {response.text}"
+        assert response.status_code == 200, f"Unexpected HTTP status: {response.status_code}"
 
         # summarize estimated performance
         # summarize_performance(accuracy)

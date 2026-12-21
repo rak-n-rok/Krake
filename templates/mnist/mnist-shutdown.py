@@ -29,7 +29,6 @@ def shutdown_pod():
     token = os.getenv(token_env)
 
     print("\nENDPOINT: " + endpoint, flush=True)
-    print("\nTOKEN: " + token + "\n", flush=True)
 
     try:
         pgrep = subprocess.Popen(
