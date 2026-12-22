@@ -3,7 +3,6 @@ import logging
 import json
 import tempfile
 import time
-import subprocess
 
 from contextlib import suppress
 from copy import deepcopy
@@ -1135,81 +1134,108 @@ class KubernetesApplicationController(Controller):
         # Application is now running on the scheduled cluster
         app.status.running_on = app.status.scheduled_to
 
+    @staticmethod
+    def _read_exec_output(client):
+        """Drain stdout and stderr from a non-interactive pod exec stream."""
+        stdout = bytearray()
+        stderr = bytearray()
+        while client.is_open():
+            client.update(timeout=1)
+            if client.peek_stdout():
+                stdout.extend(client.read_stdout())
+            if client.peek_stderr():
+                stderr.extend(client.read_stderr())
+        if client.peek_stdout():
+            stdout.extend(client.read_stdout())
+        if client.peek_stderr():
+            stderr.extend(client.read_stderr())
+        return bytes(stdout), bytes(stderr), client.returncode
+
+    def _pod_exec(self, core_v1, app_name, app_namespace, command, stdin_bytes=None):
+        """Run a command in a pod and return its stdout.
+
+        Write commands must exit on their own, for example ``dd count=1``,
+        because the exec stream cannot close stdin independently.
+        """
+        client = stream(
+            core_v1.connect_get_namespaced_pod_exec,
+            app_name,
+            app_namespace,
+            command=command,
+            stderr=True,
+            stdin=stdin_bytes is not None,
+            stdout=True,
+            tty=False,
+            binary=True,
+            _preload_content=False,
+        )
+        try:
+            if stdin_bytes is not None:
+                view = memoryview(stdin_bytes)
+                for offset in range(0, len(view), 32 * 1024):
+                    client.write_stdin(view[offset : offset + 32 * 1024].tobytes())
+
+            stdout, stderr, returncode = self._read_exec_output(client)
+            if returncode != 0:
+                raise MigrationError(
+                    f"Command {command!r} failed in pod {app_name}: "
+                    f"{stderr.decode(errors='replace')}"
+                )
+            return stdout
+        finally:
+            client.close()
+
     async def transfer_file(self, src_cnf, trg_cnf, app_name, app_namespace, file):
 
         tries = 0
         while True:
             logger.info("Trying migration of %s" % file)
 
-            config.load_kube_config(src_cnf)
-            core_v1_src = core_v1_api.CoreV1Api()
+            try:
+                config.load_kube_config(src_cnf)
+                core_v1_src = core_v1_api.CoreV1Api()
+                sha_src = self._pod_exec(
+                    core_v1_src, app_name, app_namespace, ["sha256sum", file]
+                )
+                payload = self._pod_exec(
+                    core_v1_src, app_name, app_namespace, ["cat", file]
+                )
 
-            sha_src = stream(
-                core_v1_src.connect_get_namespaced_pod_exec,
-                app_name,
-                app_namespace,
-                command=["sha256sum", file.lstrip("/")],
-                stderr=True,
-                stdin=False,
-                stdout=True,
-                tty=False,
-            )
-
-            snd = subprocess.run(
-                [
-                    "kubectl",
-                    "exec",
+                config.load_kube_config(trg_cnf)
+                core_v1_trg = core_v1_api.CoreV1Api()
+                write_command = ["dd", f"of={file}", "bs=1", "count=0"]
+                if payload:
+                    write_command = [
+                        "dd",
+                        f"of={file}",
+                        f"bs={len(payload)}",
+                        "count=1",
+                    ]
+                self._pod_exec(
+                    core_v1_trg,
                     app_name,
-                    "--kubeconfig",
-                    src_cnf,
-                    "--",
-                    "tar",
-                    "-cvf",
-                    "-",
-                    file,
-                ],
-                check=True,
-                capture_output=True,
-            )
-            _ = subprocess.run(
-                [
-                    "kubectl",
-                    "exec",
-                    app_name,
-                    "--kubeconfig",
-                    trg_cnf,
-                    "-i",
-                    "--",
-                    "tar",
-                    "-xvf",
-                    "-",
-                ],
-                input=snd.stdout,
-                capture_output=True,
-            )
-
-            config.load_kube_config(trg_cnf)
-            core_v1_trg = core_v1_api.CoreV1Api()
-
-            sha_trg = stream(
-                core_v1_trg.connect_get_namespaced_pod_exec,
-                app_name,
-                app_namespace,
-                command=["sha256sum", file.lstrip("/")],
-                stderr=True,
-                stdin=False,
-                stdout=True,
-                tty=False,
-            )
+                    app_namespace,
+                    write_command,
+                    stdin_bytes=payload,
+                )
+                sha_trg = self._pod_exec(
+                    core_v1_trg, app_name, app_namespace, ["sha256sum", file]
+                )
+            except Exception as exc:
+                logger.warning("Migration of %s failed: %s", file, exc)
+                tries += 1
+                if tries >= self.migration_max_retries:
+                    raise MigrationError("") from exc
+                continue
 
             if sha_trg == sha_src:
                 logger.debug("Migration of %s finished successfully" % file)
                 break
-            else:
-                logger.warning("Migration of %s failed" % file)
-                tries += 1
-                if tries >= self.migration_max_retries:
-                    raise MaxTriesError("")
+
+            logger.warning("Migration of %s failed" % file)
+            tries += 1
+            if tries >= self.migration_max_retries:
+                raise MaxTriesError("")
 
     async def transfer_data(self, src_cluster, trg_cluster, app):
 

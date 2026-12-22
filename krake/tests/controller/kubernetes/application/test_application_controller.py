@@ -3459,3 +3459,54 @@ async def test_resource_delta_list_in_last_observed_manifest(loop):
     assert len(deleted) == 1
     assert len(modified) == 0
     assert app.status.last_observed_manifest[2] in deleted  # Secret
+
+
+def _exec_client(stdout=b"", returncode=0):
+    client = mock.Mock()
+    client.is_open.side_effect = [True, False]
+    client.peek_stdout.side_effect = [bool(stdout), False, False]
+    client.read_stdout.return_value = stdout
+    client.peek_stderr.return_value = False
+    client.returncode = returncode
+    return client
+
+
+async def test_transfer_file_copies_through_pod_exec(loop):
+    """Copy a volume file through the Kubernetes exec API."""
+    controller = KubernetesApplicationController("http://krake.api", worker_count=0)
+    payload = b"model-bytes"
+    write_client = _exec_client()
+    commands = []
+
+    def fake_stream(*args, **kwargs):
+        command = kwargs["command"]
+        commands.append(command)
+        if command == ["sha256sum", "/krake/model"]:
+            return _exec_client(b"abc  /krake/model\n")
+        if command == ["cat", "/krake/model"]:
+            return _exec_client(payload)
+        if command == ["dd", "of=/krake/model", f"bs={len(payload)}", "count=1"]:
+            assert kwargs["stdin"] is True
+            return write_client
+        raise AssertionError(command)
+
+    with mock.patch(
+        "krake.controller.kubernetes.application.application.stream",
+        side_effect=fake_stream,
+    ), mock.patch(
+        "krake.controller.kubernetes.application.application.config.load_kube_config"
+    ), mock.patch(
+        "krake.controller.kubernetes.application.application.core_v1_api.CoreV1Api"
+    ):
+        await controller.transfer_file(
+            "src-config", "trg-config", "mnist", "default", "/krake/model"
+        )
+
+    assert commands == [
+        ["sha256sum", "/krake/model"],
+        ["cat", "/krake/model"],
+        ["dd", "of=/krake/model", f"bs={len(payload)}", "count=1"],
+        ["sha256sum", "/krake/model"],
+    ]
+    write_client.write_stdin.assert_called_once_with(payload)
+    write_client.close.assert_called()
