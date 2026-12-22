@@ -180,8 +180,12 @@ def run(
       `AssertionError`, and the number of seconds to wait between each retry.
     - A positive ``timeout`` replaces the attempt count with a single deadline
       for commands, sleeps and conditions. Zero permits one bounded probe.
-    - Without a deadline, transient API failures have a separate time budget.
-      ``retry=0`` disables all retries. An API outage never satisfies a condition.
+    - Transient API failures have their own time budget and do not consume
+      the condition deadline. ``retry=0`` and ``timeout=0`` still retry those
+      failures, but they do not retry a failed condition. An API outage
+      never satisfies a condition.
+    - A CLI invocation runs for the remaining condition time. During a
+      transient API failure it may use the remaining transient budget.
 
     The signature of ``condition`` is:
 
@@ -246,16 +250,25 @@ def run(
     if timeout is not None and timeout < 0:
         raise ValueError("timeout must not be negative")
     deadline = started + timeout if timeout else None
-    transient_deadline = deadline if deadline is not None else started + TRANSIENT_TIMEOUT
+    transient_started = None
     transient_retries = 0
     attempts_left = retry
-    limit = deadline
     error = None
     while True:
-        remaining = limit - time.monotonic() if limit is not None else None
+        now = time.monotonic()
+        if transient_started is not None:
+            limit = transient_started + TRANSIENT_TIMEOUT
+        else:
+            limit = deadline
+        remaining = limit - now if limit is not None else None
         if remaining is not None and remaining <= 0:
             raise error or AssertionError(f"{executable} exceeded its deadline")
-        command_timeout = SINGLE_PROBE_TIMEOUT if timeout == 0 else TRANSIENT_TIMEOUT
+        if remaining is not None:
+            command_timeout = remaining
+        elif timeout == 0:
+            command_timeout = SINGLE_PROBE_TIMEOUT
+        else:
+            command_timeout = TRANSIENT_TIMEOUT
         try:
             process = subprocess.run(
                 command,
@@ -263,21 +276,24 @@ def run(
                 stderr=subprocess.STDOUT,
                 env=env,
                 input=input,
-                timeout=remaining if remaining is not None else command_timeout,
+                timeout=command_timeout,
             )
         except subprocess.TimeoutExpired:
             raise AssertionError(f"{executable} exceeded its command deadline") from None
 
         response = Response(process.stdout.decode(), process.returncode, transient_retries)
         if is_transient_api_failure(response):
-            limit = transient_deadline
+            if transient_started is None:
+                transient_started = time.monotonic()
             error = AssertionError(
                 f"{executable}: transient API failure ({response.summary})"
             )
             transient_retries += 1
             logger.warning("%s", error)
         else:
-            limit = deadline
+            if transient_started is not None and deadline is not None:
+                deadline += time.monotonic() - transient_started
+            transient_started = None
             try:
                 if condition is not None:
                     condition(response)
@@ -295,9 +311,13 @@ def run(
             if deadline is None and attempts_left <= 0:
                 raise error
 
-        if retry <= 0 or timeout == 0:
+        if transient_started is None and (retry <= 0 or timeout == 0):
             raise error
         delay = interval
+        if transient_started is not None:
+            limit = transient_started + TRANSIENT_TIMEOUT
+        else:
+            limit = deadline
         if limit is not None:
             remaining = limit - time.monotonic()
             if remaining <= 0:
