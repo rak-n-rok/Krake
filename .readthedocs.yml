@@ -6,7 +6,12 @@ version: 2
 build:
   os: ubuntu-24.04
   tools:
-    python: "3.15"
+    python: "3.14"
+  jobs:
+    # Read the Docs does not offer Python 3.15 yet. The packages require it,
+    # so install them after the docs requirements and skip that check.
+    post_install:
+      - pip install --ignore-requires-python ./krake ./krakectl
 
 # Build documentation in the docs/ directory with Sphinx
 sphinx:
@@ -19,7 +24,3 @@ formats: all
 python:
   install:
     - requirements: docs/requirements.txt
-    - method: pip
-      path: krake/
-    - method: pip
-      path: krakectl/
