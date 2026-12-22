@@ -120,6 +120,8 @@ class ResourceDefinition(ABC):
             raise AssertionError(f"{error_message} ({response.summary})")
 
         existing = self.get_resource()
+        # Own the resource after a transient retry so cleanup can remove it.
+        self.created = True
         metadata = existing["metadata"]
         if (
             metadata["name"] != self.name
@@ -130,7 +132,6 @@ class ResourceDefinition(ABC):
             raise AssertionError(f"{error_message} Conflicting resource after retry.")
         self._set_default_values()
         self._verify_resource(existing)
-        self.created = True
         logger.warning("Confirmed %s %s after a transient write failure", self.kind, self.name)
 
     def _matches_definition(self, spec):
@@ -959,10 +960,41 @@ class ClusterDefinition(ResourceDefinition):
         return defaults
 
     def _matches_definition(self, spec):
+        """Return whether the stored cluster uses the same API server.
+
+        After a transient registration failure, the retry compares the live
+        Cluster with this definition. ``krakectl kube cluster register``
+        does not store the kubeconfig file as given: it keeps only the
+        current context and replaces certificate file paths with embedded
+        certificate data. A byte-for-byte comparison with the original file
+        would therefore reject the cluster that this registration created.
+        The API server URL stays the same and identifies that cluster.
+        Labels and metrics are checked separately as mutable attributes.
+        """
         with open(self.kubeconfig_path) as stream:
             config = yaml.safe_load(stream)
-        expected = next(c for c in config["clusters"] if c["name"] == self.name)
-        return spec["kubeconfig"]["clusters"] == [expected]
+        cluster_name = self.name
+        current = config.get("current-context")
+        if current:
+            context = next(
+                (
+                    item
+                    for item in config.get("contexts", [])
+                    if item["name"] == current
+                ),
+                None,
+            )
+            if context:
+                cluster_name = context["context"]["cluster"]
+        expected = next(
+            item for item in config["clusters"] if item["name"] == cluster_name
+        )
+        stored = spec.get("kubeconfig", {}).get("clusters") or []
+        return (
+            len(stored) == 1
+            and stored[0].get("cluster", {}).get("server")
+            == expected.get("cluster", {}).get("server")
+        )
 
     def _get_actual_mutable_attribute_values(self, resource=None):
         cluster = self.get_resource() if resource is None else resource
