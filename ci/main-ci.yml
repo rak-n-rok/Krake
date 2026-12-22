@@ -151,11 +151,18 @@ pre-commit:
 unittests-krake:
   stage: test
   image: registry.gitlab.com/alasca.cloud/krake/krake/test_image:${PYTHON_VER}
+  # A hung test is failed by pytest-timeout. This is the fallback if the
+  # test process itself stops responding.
+  timeout: 30m
   variables:
     COVERAGE_FILE: .coverage
   artifacts:
+    when: always
     paths:
       - .coverage
+      - krake/report.xml
+    reports:
+      junit: krake/report.xml
   only:
     - tags
     - branches
@@ -182,7 +189,7 @@ unittests-krake:
 
     # Run pytest
     - cd krake
-    - coverage run --data-file=../.coverage -m pytest --no-cov-on-fail --runslow ./tests
+    - coverage run --data-file=../.coverage -m pytest --no-cov-on-fail --runslow --junitxml=report.xml ./tests
 
 flake8-krake:
   stage: lint
