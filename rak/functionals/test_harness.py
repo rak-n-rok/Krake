@@ -77,11 +77,47 @@ def test_outage_never_satisfies_negative_check(cli, options):
         utils.run(
             "krakectl get", condition=utils.check_return_code("negative", 1), **options
         )
-    assert utils.time.now == options.get("timeout", 0)
-    if utils.time.now:
-        assert [c.kwargs["timeout"] for c in cli.call_args_list] == [4, 2]
-    else:
-        assert cli.call_count == 1
+    assert utils.time.now == utils.TRANSIENT_TIMEOUT
+
+
+def test_transient_stall_does_not_consume_condition_timeout(cli):
+    """Keep waiting for the condition after a temporary API stall ends."""
+    cli.side_effect = [STALL, result(body={"status": {"state": "ONLINE"}})]
+    response = utils.run(
+        "krakectl get",
+        condition=utils.check_cluster_created_and_up(),
+        timeout=4,
+    )
+    assert response.returncode == 0
+    assert utils.time.now == utils.POLL_INTERVAL
+
+
+@pytest.mark.parametrize("options", [{"retry": 0}, {"timeout": 0}])
+def test_single_observation_retries_transient_failure(cli, options):
+    """Retry a temporary API stall, then accept the first successful observation."""
+    cli.side_effect = [STALL, result(body={"status": {"state": "ONLINE"}})]
+    response = utils.run(
+        "krakectl get",
+        condition=utils.check_cluster_created_and_up(),
+        **options,
+    )
+    assert response.returncode == 0
+    assert cli.call_count == 2
+    assert utils.time.now == utils.POLL_INTERVAL
+
+
+@pytest.mark.parametrize("options", [{"retry": 0}, {"timeout": 0}])
+def test_single_observation_does_not_retry_failed_condition(cli, options):
+    """Stop after one readable response when the condition itself is not met."""
+    cli.return_value = result(body={"status": {"state": "PENDING"}})
+    with pytest.raises(AssertionError):
+        utils.run(
+            "krakectl get",
+            condition=utils.check_cluster_created_and_up(),
+            **options,
+        )
+    assert cli.call_count == 1
+    assert utils.time.now == 0
 
 
 def test_timeout_limits_process_and_sleep(cli):
@@ -97,6 +133,22 @@ def test_timeout_limits_process_and_sleep(cli):
     with pytest.raises(AssertionError, match="command deadline") as exc:
         utils.run("tool secret", timeout=1)
     assert "secret" not in str(exc.value)
+
+
+def test_long_running_command_keeps_its_timeout(cli):
+    """Run a blocking wait for the timeout requested by the caller."""
+    cli.return_value = result()
+    utils.run("kubectl wait", retry=0, timeout=185)
+    assert cli.call_args.kwargs["timeout"] == 185
+
+
+def test_transient_retry_uses_remaining_transient_budget(cli):
+    """Give a retry after an API stall the remaining transient budget."""
+    cli.side_effect = [STALL, result()]
+    utils.run("krakectl get", timeout=3)
+    assert cli.call_args_list[0].kwargs["timeout"] == 3
+    retry_budget = utils.TRANSIENT_TIMEOUT - utils.POLL_INTERVAL
+    assert cli.call_args_list[1].kwargs["timeout"] == retry_budget
 
 
 def test_foreign_conflict_never_triggers_cleanup(cli, cluster):
@@ -212,15 +264,13 @@ def test_delete_accepts_only_not_found():
 
 def test_diagnostics_omit_credentials(cli, caplog):
     """Keep kubeconfig secrets and command arguments out of failure output."""
-    cli.side_effect = [
-        result(1, "500 Server Error secret"),
-        result(
-            body={
-                "metadata": {"deleted": "pending", "finalizers": ["cascade_deletion"]},
-                "spec": {"kubeconfig": {"client-key-data": "secret"}},
-            }
-        ),
-    ]
+    pending = result(
+        body={
+            "metadata": {"deleted": "pending", "finalizers": ["cascade_deletion"]},
+            "spec": {"kubeconfig": {"client-key-data": "secret"}},
+        }
+    )
+    cli.side_effect = [result(1, "500 Server Error secret"), pending, pending, pending]
     with pytest.raises(AssertionError, match="cascade_deletion") as exc:
         utils.run(
             "krakectl get secret",
