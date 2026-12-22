@@ -437,11 +437,14 @@ pytest==8.1.2
     #   krake (krake/pyproject.toml)
     #   pytest-aiohttp
     #   pytest-cov
+    #   pytest-timeout
 pytest-aiohttp==0.3.0
     # via krake (krake/pyproject.toml)
 pytest-cov==5.0.0
     # via krake (krake/pyproject.toml)
 pytest-httpserver==1.0.8
+    # via krake (krake/pyproject.toml)
+pytest-timeout==2.4.0
     # via krake (krake/pyproject.toml)
 python-dateutil==2.8.2
     # via
