@@ -3,7 +3,7 @@ import yaml
 from operator import attrgetter
 
 from krake.api.app import create_app
-from krake.client import Client
+from krake.client import Client, WATCH_LINE_LIMIT
 from krake.client.kubernetes import KubernetesApi
 from krake.data.core import resource_ref, ResourceRef, WatchEventType
 from krake.data.infrastructure import CloudBinding
@@ -135,6 +135,32 @@ async def test_watch_applications(aiohttp_server, config, db, loop):
                 # another namespace
                 if i == len(data) - 2:
                     break
+
+            await modifying
+
+
+async def test_watch_accepts_application_above_default_line_limit(
+    aiohttp_server, config, db, loop
+):
+    """Watch a large Application without raising aiohttp's default line limit."""
+    payload = "x" * (600 * 1024)
+    data = ApplicationFactory(spec__manifest=[{"kind": "ConfigMap", "data": payload}])
+    assert 512 * 1024 < len(payload) < WATCH_LINE_LIMIT
+
+    async def modify():
+        await db.put(data)
+
+    server = await aiohttp_server(create_app(config=config))
+
+    async with Client(url=f"http://{server.host}:{server.port}", loop=loop) as client:
+        kubernetes_api = KubernetesApi(client)
+        async with kubernetes_api.watch_applications(namespace="testing") as watcher:
+            modifying = loop.create_task(modify())
+
+            async for event in watcher:
+                assert event.object.metadata.name == data.metadata.name
+                assert event.object.spec.manifest[0]["data"] == payload
+                break
 
             await modifying
 

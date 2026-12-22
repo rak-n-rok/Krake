@@ -16,7 +16,6 @@ from functools import reduce
 from operator import getitem
 from enum import Enum, auto
 from inspect import iscoroutinefunction
-from OpenSSL import crypto
 from typing import NamedTuple
 
 import yarl
@@ -1332,7 +1331,7 @@ def generate_default_observer_schema_list(manifest_list):
 
 
 @listen.on(HookType.ApplicationMangling)
-async def complete(app, api_endpoint, ssl_context, config):
+async def complete(app, api_endpoint, ssl_context, config, client_ca=None):
     """Execute application complete hook defined by :class:`Complete`.
     Hook mangles given application and injects complete hooks variables.
 
@@ -1346,6 +1345,8 @@ async def complete(app, api_endpoint, ssl_context, config):
         ssl_context (ssl.SSLContext): SSL context to communicate with the API endpoint
         config (krake.data.config.HooksConfiguration): Complete hook
             configuration.
+        client_ca (str, optional): Path to the Krake CA certificate used to
+            verify the API endpoint.
 
     """
     if "complete" not in app.spec.hooks:
@@ -1375,6 +1376,7 @@ async def complete(app, api_endpoint, ssl_context, config):
         cert_dest=config.complete.cert_dest,
         env_token=config.complete.env_token,
         env_url=config.complete.env_url,
+        ca_cert=client_ca,
     )
     hook.mangle_app(
         app.metadata.name,
@@ -1389,7 +1391,7 @@ async def complete(app, api_endpoint, ssl_context, config):
 
 
 @listen.on(HookType.ApplicationMangling)
-async def shutdown(app, api_endpoint, ssl_context, config):
+async def shutdown(app, api_endpoint, ssl_context, config, client_ca=None):
     """Executes an application shutdown hook defined by :class:`Shutdown`.
     The hook mangles the given application and injects shutdown hooks variables.
 
@@ -1403,6 +1405,8 @@ async def shutdown(app, api_endpoint, ssl_context, config):
         ssl_context (ssl.SSLContext): SSL context to communicate with the API endpoint
         config (krake.data.config.HooksConfiguration): Shutdown hook
             configuration.
+        client_ca (str, optional): Path to the Krake CA certificate used to
+            verify the API endpoint.
 
     """
     if "shutdown" not in app.spec.hooks:
@@ -1432,6 +1436,7 @@ async def shutdown(app, api_endpoint, ssl_context, config):
         cert_dest=config.shutdown.cert_dest,
         env_token=config.shutdown.env_token,
         env_url=config.shutdown.env_url,
+        ca_cert=client_ca,
     )
     hook.mangle_app(
         app.metadata.name,
@@ -1487,7 +1492,14 @@ class Hook(object):
     key_name = "key.pem"
 
     def __init__(
-        self, api_endpoint, ssl_context, hook_user, cert_dest, env_token, env_url
+        self,
+        api_endpoint,
+        ssl_context,
+        hook_user,
+        cert_dest,
+        env_token,
+        env_url,
+        ca_cert=None,
     ):
         self.api_endpoint = api_endpoint
         self.ssl_context = ssl_context
@@ -1495,6 +1507,7 @@ class Hook(object):
         self.cert_dest = cert_dest
         self.env_token = env_token
         self.env_url = env_url
+        self.ca_cert = ca_cert
 
     def mangle_app(
         self,
@@ -1535,11 +1548,14 @@ class Hook(object):
         secret_certs_name = "-".join([name, "krake", hook_type, "secret", "certs"])
         secret_token_name = "-".join([name, "krake", hook_type, "secret", "token"])
         volume_name = "-".join([name, "krake", hook_type, "volume"])
-        ca_certs = (
-            self.ssl_context.get_ca_certs(binary_form=True)
-            if self.ssl_context
-            else None
-        )
+        ca_pem = None
+        if self.ssl_context:
+            if not self.ca_cert:
+                raise ValueError(
+                    "A Krake CA certificate is required to create hook secrets."
+                )
+            with open(self.ca_cert, "r") as ca_file:
+                ca_pem = ca_file.read()
 
         # Extract all different namespaces
         # FIXME: too many assumptions here: do we create one ConfigMap for each
@@ -1551,7 +1567,7 @@ class Hook(object):
 
         hook_resources = []
         hook_sub_resources = []
-        if ca_certs:
+        if ca_pem:
             hook_resources.extend(
                 [
                     self.secret_certs(
@@ -1559,7 +1575,7 @@ class Hook(object):
                         resource_namespace,
                         intermediate_src=intermediate_src,
                         generated_cert=generated_cert,
-                        ca_certs=ca_certs,
+                        ca_pem=ca_pem,
                     )
                     for resource_namespace in resource_namespaces
                 ]
@@ -1921,19 +1937,19 @@ class Hook(object):
         self,
         secret_name,
         namespace,
-        ca_certs=None,
+        ca_pem=None,
         intermediate_src=None,
         generated_cert=None,
     ):
         """Create a complete hooks secret resource.
 
-        Complete hook secret stores Krake CAs and client certificates to communicate
-        with the Krake API.
+        Complete hook secret stores the Krake CA, the signing intermediate and
+        client certificates to communicate with the Krake API.
 
         Args:
             secret_name (str): Secret name
             namespace (str): Kubernetes namespace where the Secret will be created.
-            ca_certs (list): Krake CA list
+            ca_pem (str): PEM content of the Krake CA certificate.
             intermediate_src (str): content of the certificate that is used to sign new
                 certificates for the complete hook.
             generated_cert (CertificatePair): tuple that contains the content of the
@@ -1944,10 +1960,7 @@ class Hook(object):
             dict: complete hook secret resource
 
         """
-        ca_certs_pem = ""
-        for ca_cert in ca_certs:
-            cert = crypto.load_certificate(crypto.FILETYPE_ASN1, ca_cert)
-            ca_certs_pem += crypto.dump_certificate(crypto.FILETYPE_PEM, cert).decode()
+        ca_certs_pem = ca_pem or ""
 
         # Add the intermediate certificate into the chain
         with open(intermediate_src, "r") as f:
@@ -2121,10 +2134,23 @@ class Complete(Hook):
     hook_resources = ("Pod", "Deployment", "ReplicationController")
 
     def __init__(
-        self, api_endpoint, ssl_context, hook_user, cert_dest, env_token, env_url
+        self,
+        api_endpoint,
+        ssl_context,
+        hook_user,
+        cert_dest,
+        env_token,
+        env_url,
+        ca_cert=None,
     ):
         super().__init__(
-            api_endpoint, ssl_context, hook_user, cert_dest, env_token, env_url
+            api_endpoint,
+            ssl_context,
+            hook_user,
+            cert_dest,
+            env_token,
+            env_url,
+            ca_cert=ca_cert,
         )
         self.env_url = env_url
 
@@ -2261,10 +2287,23 @@ class Shutdown(Hook):
     hook_resources = ("Pod", "Deployment", "ReplicationController")
 
     def __init__(
-        self, api_endpoint, ssl_context, hook_user, cert_dest, env_token, env_url
+        self,
+        api_endpoint,
+        ssl_context,
+        hook_user,
+        cert_dest,
+        env_token,
+        env_url,
+        ca_cert=None,
     ):
         super().__init__(
-            api_endpoint, ssl_context, hook_user, cert_dest, env_token, env_url
+            api_endpoint,
+            ssl_context,
+            hook_user,
+            cert_dest,
+            env_token,
+            env_url,
+            ca_cert=ca_cert,
         )
         self.env_url = env_url
 
