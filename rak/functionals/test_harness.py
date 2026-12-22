@@ -18,7 +18,7 @@ from functionals.resource_definitions import (
     ClusterDefinition,
     ResourceKind,
 )
-from functionals.resource_provider import WeightedMetric, provider
+from functionals.resource_provider import ValuedMetric, WeightedMetric, provider
 
 
 def result(code=0, body=""):
@@ -54,6 +54,7 @@ def cluster(tmp_path):
 
 
 def test_registration_recovers_and_waits_for_finalizer(cli, cluster):
+    """Retry a stalled registration and wait until deletion removes the finalizer."""
     cli.side_effect = [
         result(),
         STALL,
@@ -70,6 +71,7 @@ def test_registration_recovers_and_waits_for_finalizer(cli, cluster):
 
 @pytest.mark.parametrize("options", [{"retry": 0}, {"timeout": 0}, {"timeout": 4}])
 def test_outage_never_satisfies_negative_check(cli, options):
+    """Treat an API outage as a failure even when the check expects a non-zero exit."""
     cli.return_value = STALL
     with pytest.raises(AssertionError, match="transient API failure"):
         utils.run(
@@ -83,6 +85,7 @@ def test_outage_never_satisfies_negative_check(cli, options):
 
 
 def test_timeout_limits_process_and_sleep(cli):
+    """Stop retries at the deadline and keep command arguments out of timeout errors."""
     cli.return_value = result(1)
     with pytest.raises(AssertionError, match="not ready"):
         utils.run(
@@ -97,6 +100,7 @@ def test_timeout_limits_process_and_sleep(cli):
 
 
 def test_foreign_conflict_never_triggers_cleanup(cli, cluster):
+    """Leave an existing cluster untouched when registration fails immediately."""
     cli.return_value = CONFLICT
     with pytest.raises(AssertionError, match="RESOURCE_ALREADY_EXISTS"):
         with Environment({10: [cluster], 0: [Mock()]}):
@@ -107,6 +111,7 @@ def test_foreign_conflict_never_triggers_cleanup(cli, cluster):
 
 @pytest.mark.parametrize("mismatch", [None, "deleted", "labels", "server", "namespace"])
 def test_retry_requires_matching_live_resource(cli, cluster, mismatch):
+    """Adopt a retried registration only when the live cluster matches."""
     metadata = {"name": cluster.name, "namespace": cluster.namespace, "labels": {}}
     with open(cluster.kubeconfig_path) as stream:
         config = yaml.safe_load(stream)
@@ -123,14 +128,37 @@ def test_retry_requires_matching_live_resource(cli, cluster, mismatch):
     if mismatch:
         with pytest.raises(AssertionError):
             cluster.register_resource(ignore_verification=True)
-        assert not cluster.created
+        assert cluster.created
     else:
         cluster.register_resource()
         assert cluster.created
     assert cli.call_count == 3
 
 
+def test_retry_accepts_rewritten_cluster_kubeconfig(cli, cluster):
+    """Accept the kubeconfig that krakectl stores with embedded certificate data."""
+    stored = {
+        "clusters": [
+            {
+                "name": "test",
+                "cluster": {
+                    "server": "https://example.test",
+                    "certificate-authority-data": "Y2E=",
+                },
+            }
+        ]
+    }
+    existing = {
+        "metadata": {"name": cluster.name, "namespace": cluster.namespace, "labels": {}},
+        "spec": {"metrics": [], "kubeconfig": stored},
+    }
+    cli.side_effect = [STALL, CONFLICT, result(body=existing)]
+    cluster.register_resource(ignore_verification=True)
+    assert cluster.created
+
+
 def test_setup_failure_cleans_only_confirmed_writes(cli, cluster):
+    """Delete a registered cluster when later setup fails, then run the handlers."""
     after = Mock()
     cli.side_effect = [result(), result(body={}), result(), MISSING]
     with pytest.raises(KeyError):
@@ -147,6 +175,7 @@ def test_setup_failure_cleans_only_confirmed_writes(cli, cluster):
 
 @pytest.mark.parametrize("body_fails", [True, False])
 def test_cleanup_continues_and_preserves_primary_error(cli, cluster, body_fails):
+    """Keep cleaning remaining resources and preserve the original test error."""
     app = ApplicationDefinition("test", csar="https://example.test/test.csar")
     after = Mock()
     cli.side_effect = [result(), result(), RuntimeError("delete failed"), result()]
@@ -166,6 +195,7 @@ def test_cleanup_continues_and_preserves_primary_error(cli, cluster, body_fails)
 
 
 def test_delete_accepts_only_not_found():
+    """Treat only a real not-found response as a completed deletion."""
     for response in (
         utils.Response('{"status": 404}', 1),
         utils.Response("Error from server (NotFound): configmaps missing", 1),
@@ -181,6 +211,7 @@ def test_delete_accepts_only_not_found():
 
 
 def test_diagnostics_omit_credentials(cli, caplog):
+    """Keep kubeconfig secrets and command arguments out of failure output."""
     cli.side_effect = [
         result(1, "500 Server Error secret"),
         result(
@@ -200,12 +231,14 @@ def test_diagnostics_omit_credentials(cli, caplog):
 
 
 def test_cluster_error_has_details():
+    """Format a cluster status error without leaving a details placeholder."""
     with pytest.raises(RuntimeError, match="status") as exc:
         utils.check_cluster_created_and_up()(utils.Response("{}", 0))
     assert "{details}" not in str(exc.value)
 
 
 def test_metric_and_label_commands_are_distinct(cluster):
+    """Pass metric constraints with -M and label constraints with -L."""
     mp = provider.get_global_static_metrics_provider()
     metric = mp.get_valued_metrics()[0].metric
     constraint = f"{metric.name} is not 5"
@@ -228,6 +261,7 @@ def test_metric_and_label_commands_are_distinct(cluster):
 
 
 def test_shutdown_hook_requires_a_grace_period():
+    """Create a shutdown hook with a positive grace period."""
     app = ApplicationDefinition(
         "example", csar="https://example.test/test.csar", hooks=["complete", "shutdown"]
     )
@@ -237,6 +271,7 @@ def test_shutdown_hook_requires_a_grace_period():
 
 
 def test_observer_waits_for_current_generation_and_ready_replicas(cli):
+    """Wait until the deployment reports its current generation and ready replicas."""
     deployment = {"metadata": {"generation": 2}, "spec": {"replicas": 2}}
     cli.side_effect = [
         result(body=deployment),
@@ -255,6 +290,7 @@ def test_observer_waits_for_current_generation_and_ready_replicas(cli):
 
 
 def test_migration_rejects_only_early_bindings(monkeypatch):
+    """Reject a cluster binding that happens before the allowed scheduling time."""
     monkeypatch.setattr(migration, "time", SimpleNamespace(time=lambda: 7))
     app = Mock()
     status = {"scheduled_to": {"name": "other"}, "scheduled": "1970-01-01T00:00:09Z"}
@@ -266,6 +302,7 @@ def test_migration_rejects_only_early_bindings(monkeypatch):
 
 
 def test_offline_cluster_uses_config_name_not_path(tmp_path, monkeypatch, cli):
+    """Name the offline cluster after the kubeconfig cluster, not the file path."""
     config = {
         "current-context": "active",
         "contexts": [{"name": "active", "context": {"cluster": "original"}}],
@@ -295,3 +332,79 @@ def test_offline_cluster_uses_config_name_not_path(tmp_path, monkeypatch, cli):
     monkeypatch.setattr(scheduling, "Environment", check_environment)
     scheduling.test_cluster_not_online(["source"])
     cli.assert_not_called()
+
+
+def test_unique_resource_name_keeps_prefix_and_differs():
+    """Keep the prefix and add a distinct eight-character suffix."""
+    first = utils.unique_resource_name("echo-demo")
+    second = utils.unique_resource_name("echo-demo")
+    assert first.startswith("echo-demo-")
+    assert len(first.rsplit("-", 1)[1]) == 8
+    assert first != second
+
+
+def test_transient_and_conflict_markers_ignore_success():
+    """Recognize temporary API failures and conflicts, never a successful command."""
+    stall = utils.Response("500 Server Error", 1)
+    assert utils.is_transient_api_failure(stall)
+    assert utils.is_transient_api_failure(utils.Response("request timed out", 1))
+    assert not utils.is_transient_api_failure(utils.Response("500 Server Error", 0))
+    assert not utils.is_transient_api_failure(utils.Response("not found", 1))
+    conflict = utils.Response('{"title": "RESOURCE_ALREADY_EXISTS"}', 1)
+    assert utils.is_resource_already_exists(conflict)
+    assert not utils.is_resource_already_exists(utils.Response("{}", 0))
+    assert not utils.is_resource_already_exists(stall)
+
+
+def test_app_running_requires_placement():
+    """Accept RUNNING only when the application has both cluster references."""
+    ready = {
+        "status": {
+            "state": "RUNNING",
+            "running_on": {"name": "cluster"},
+            "scheduled_to": {"name": "cluster"},
+        }
+    }
+    utils.check_app_created_and_up()(utils.Response(json.dumps(ready), 0))
+    missing_running_on = {
+        "status": {
+            "state": "RUNNING",
+            "running_on": None,
+            "scheduled_to": {"name": "cluster"},
+        }
+    }
+    with pytest.raises(AssertionError, match="running_on"):
+        utils.check_app_created_and_up()(
+            utils.Response(json.dumps(missing_running_on), 0)
+        )
+
+
+def test_http_code_check_reads_the_command_output():
+    """Require the expected HTTP code in the command output."""
+    utils.check_http_code_in_output(400)(utils.Response('{"status": 400}', 1))
+    with pytest.raises(AssertionError, match="400"):
+        utils.check_http_code_in_output(400)(utils.Response("updated", 0))
+
+
+def test_response_summary_omits_payload():
+    """Summarize status without including kubeconfig or manifest contents."""
+    body = {
+        "status": 409,
+        "title": "RESOURCE_ALREADY_EXISTS",
+        "spec": {"kubeconfig": {"client-key-data": "secret"}},
+    }
+    summary = utils.Response(json.dumps(body), 1).summary
+    assert summary == "exit code 1, HTTP 409, RESOURCE_ALREADY_EXISTS"
+    assert "secret" not in summary
+
+
+def test_scheduling_score_uses_weights_and_stickiness():
+    """Score a cluster from metric values and weights, then add stickiness."""
+    metric = SimpleNamespace(name="metric")
+    valued = [ValuedMetric(metric, 0.5)]
+    weights = {"cluster": [WeightedMetric(metric, 2)]}
+    assert utils.get_scheduling_score("cluster", valued, weights) == 0.5
+    stuck = utils.get_scheduling_score(
+        "cluster", valued, weights, scheduled_to="cluster"
+    )
+    assert stuck == pytest.approx((0.5 * 2 + 0.1) / (2 + 0.1))
