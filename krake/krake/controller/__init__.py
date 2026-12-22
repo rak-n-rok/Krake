@@ -872,6 +872,10 @@ def create_ssl_context(tls_config):
     if client_ca:
         ssl_context.load_verify_locations(cafile=client_ca)
 
+    # Keep the configured Krake CA path. ssl_context.get_ca_certs() also
+    # returns the host trust store loaded by create_default_context().
+    ssl_context.krake_ca_file = client_ca
+
     return ssl_context
 
 

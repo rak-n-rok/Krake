@@ -41,6 +41,18 @@ from tests.controller.kubernetes import (
 )
 
 
+def assert_krake_ca_bundle(bundle_pem, pki, intermediate_src):
+    """The hook secret must contain the Krake CA and signing intermediate only."""
+    with open(pki.ca.cert) as ca_file:
+        krake_ca = ca_file.read()
+    with open(intermediate_src) as intermediate_file:
+        intermediate = intermediate_file.read()
+
+    assert krake_ca in bundle_pem
+    assert intermediate in bundle_pem
+    assert bundle_pem.count("-----BEGIN CERTIFICATE-----") == 2
+
+
 async def test_complete_hook(aiohttp_server, config, db, loop, hooks_config):
     """Verify that the Controller mangled the received Application to add elements of
     the "complete" hook if it had been enabled.
@@ -1046,6 +1058,11 @@ async def test_complete_hook_sending_tls(
             with open(cert_path, "w") as f:
                 f.write(content_decoded)
 
+        with open(cert_paths["ca-bundle.pem"]) as ca_bundle:
+            assert_krake_ca_bundle(
+                ca_bundle.read(), pki, hooks_config.complete.intermediate_src
+            )
+
         hook_ssl_context = ssl.create_default_context(
             cafile=cert_paths["ca-bundle.pem"]
         )
@@ -1224,6 +1241,11 @@ async def test_complete_hook_sending_tls_rbac(
 
             with open(cert_path, "w") as f:
                 f.write(content_decoded)
+
+        with open(cert_paths["ca-bundle.pem"]) as ca_bundle:
+            assert_krake_ca_bundle(
+                ca_bundle.read(), pki, hooks_config.complete.intermediate_src
+            )
 
         hook_ssl_context = ssl.create_default_context(
             cafile=cert_paths["ca-bundle.pem"]
@@ -2416,6 +2438,11 @@ async def test_shutdown_hook_sending_tls(
             with open(cert_path, "w") as f:
                 f.write(content_decoded)
 
+        with open(cert_paths["ca-bundle.pem"]) as ca_bundle:
+            assert_krake_ca_bundle(
+                ca_bundle.read(), pki, hooks_config.shutdown.intermediate_src
+            )
+
         hook_ssl_context = ssl.create_default_context(
             cafile=cert_paths["ca-bundle.pem"]
         )
@@ -2616,6 +2643,11 @@ async def test_shutdown_hook_sending_tls_rbac(
 
             with open(cert_path, "w") as f:
                 f.write(content_decoded)
+
+        with open(cert_paths["ca-bundle.pem"]) as ca_bundle:
+            assert_krake_ca_bundle(
+                ca_bundle.read(), pki, hooks_config.shutdown.intermediate_src
+            )
 
         hook_ssl_context = ssl.create_default_context(
             cafile=cert_paths["ca-bundle.pem"]

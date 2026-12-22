@@ -361,6 +361,8 @@ class KubernetesApplicationController(Controller):
         migration_max_retries (int): maximum number of retries if a migration fails
         migration_timeout (int): timeout to calculate the next scheduling after
             the failure of a migration
+        client_ca (str, optional): path to the Krake CA certificate injected
+            into complete and shutdown hook secrets.
     """
 
     def __init__(
@@ -374,6 +376,7 @@ class KubernetesApplicationController(Controller):
         time_step=2,
         migration_max_retries=10,
         migration_timeout=60,
+        client_ca=None,
     ):
         super().__init__(
             api_endpoint, loop=loop, ssl_context=ssl_context, debounce=debounce
@@ -383,6 +386,7 @@ class KubernetesApplicationController(Controller):
 
         self.worker_count = worker_count
         self.hooks: HooksConfiguration = hooks
+        self.client_ca = client_ca or getattr(ssl_context, "krake_ca_file", None)
         self.check_external_endpoint()
 
         self.observer_time_step = time_step
@@ -1008,6 +1012,7 @@ class KubernetesApplicationController(Controller):
             api_endpoint=self.api_endpoint,
             ssl_context=self.ssl_context,
             config=self.hooks,
+            client_ca=self.client_ca,
         )
 
         if not app.status.last_observed_manifest:
@@ -1317,6 +1322,7 @@ class KubernetesApplicationController(Controller):
             api_endpoint=self.api_endpoint,
             ssl_context=self.ssl_context,
             config=self.hooks,
+            client_ca=self.client_ca,
         )
 
         # Create complete manifest on the new cluster
@@ -1389,6 +1395,7 @@ class KubernetesApplicationController(Controller):
             api_endpoint=self.api_endpoint,
             ssl_context=self.ssl_context,
             config=self.hooks,
+            client_ca=self.client_ca,
         )
         # Create complete manifest on the new cluster
         delta = ResourceDelta(

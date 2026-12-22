@@ -8,6 +8,10 @@ from aiohttp import ClientSession, TCPConnector, ClientTimeout, ClientPayloadErr
 from krake.data.core import WatchEvent
 from yarl import URL
 
+# Upper bound for one watch line. Large Applications stay readable and the
+# client keeps a bounded read buffer.
+WATCH_LINE_LIMIT = 1024 * 1024
+
 
 class Client(object):
     """Simple async Python client for the Krake HTTP API.
@@ -55,7 +59,11 @@ class Client(object):
             connector = TCPConnector(ssl_context=self.ssl_context)
 
         self.session = ClientSession(
-            loop=self.loop, raise_for_status=True, connector=connector
+            loop=self.loop,
+            raise_for_status=True,
+            connector=connector,
+            # aiohttp line limit is twice the read buffer.
+            read_bufsize=WATCH_LINE_LIMIT // 2,
         )
 
     async def close(self):
@@ -107,7 +115,13 @@ class Watcher(object):
 
         """
         try:
-            async for line in self.response.content:
+            while True:
+                try:
+                    line = await self.response.content.readline(
+                        max_line_length=WATCH_LINE_LIMIT
+                    )
+                except TypeError:
+                    line = await self.response.content.readline()
                 if not line:  # EOF
                     return
                 if line == b"\n":  # Heartbeat

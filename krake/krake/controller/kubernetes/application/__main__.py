@@ -94,6 +94,7 @@ def main(config):
         hooks=config.hooks,
         migration_max_retries=config.migration.retry.max,
         migration_timeout=config.migration.retry.timeout,
+        client_ca=tls_config.client_ca if tls_config.enabled else None,
     )
     run(controller)
 
