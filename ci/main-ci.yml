@@ -154,6 +154,9 @@ unittests-krake:
   # A hung test is failed by pytest-timeout. This is the fallback if the
   # test process itself stops responding.
   timeout: 30m
+  retry:
+    max: 1
+    when: job_execution_timeout
   variables:
     COVERAGE_FILE: .coverage
   artifacts:
