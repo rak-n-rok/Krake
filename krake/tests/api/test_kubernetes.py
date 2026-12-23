@@ -922,6 +922,31 @@ async def test_update_application_shutdown(aiohttp_client, config, db):
 
     stored = await db.get(Application, namespace="testing", name=data.metadata.name)
     assert stored == received
+    assert stored.status.state == ApplicationState.READY_FOR_ACTION
+
+
+async def test_update_application_shutdown_after_observer_reset(
+    aiohttp_client, config, db
+):
+    """A deleted application moves to READY_FOR_ACTION on shutdown acknowledgement."""
+    client = await aiohttp_client(create_app(config=config))
+
+    token = token_urlsafe()
+    data = ApplicationFactory(
+        spec__hooks=["shutdown"],
+        status__shutdown_token=token,
+        status__state=ApplicationState.RUNNING,
+        metadata__deleted=now(),
+    )
+    await db.put(data)
+
+    resp = await client.put(
+        f"/kubernetes/namespaces/testing/applications/{data.metadata.name}/shutdown",
+        json=ApplicationShutdown(token=token).serialize(),
+    )
+    assert resp.status == 200
+    stored = await db.get(Application, namespace="testing", name=data.metadata.name)
+    assert stored.status.state == ApplicationState.READY_FOR_ACTION
 
 
 async def test_update_application_shutdown_rbac(rbac_allow, config, aiohttp_client):
@@ -1019,6 +1044,45 @@ async def test_update_application_status(aiohttp_client, config, db):
 
     stored = await db.get(Application, namespace="testing", name=data.metadata.name)
     assert stored == received
+
+
+async def test_update_application_status_keeps_shutdown_state(
+    aiohttp_client, config, db
+):
+    """A status update keeps WAITING_FOR_CLEANING while deletion is in progress."""
+    client = await aiohttp_client(create_app(config=config))
+
+    data = ApplicationFactory(
+        spec__hooks=["shutdown"],
+        status__state=ApplicationState.WAITING_FOR_CLEANING,
+        metadata__deleted=now(),
+        metadata__finalizers=["kubernetes_resources_deletion"],
+    )
+    await db.put(data)
+
+    stale = deepcopy(data)
+    stale.status.state = ApplicationState.RUNNING
+
+    resp = await client.put(
+        f"/kubernetes/namespaces/testing/applications/{data.metadata.name}/status",
+        json=stale.serialize(),
+    )
+    assert resp.status == 200
+    received = Application.deserialize(await resp.json())
+    assert received.status.state == ApplicationState.WAITING_FOR_CLEANING
+
+    stored = await db.get(Application, namespace="testing", name=data.metadata.name)
+    assert stored.status.state == ApplicationState.WAITING_FOR_CLEANING
+
+    failed = deepcopy(stored)
+    failed.status.state = ApplicationState.FAILED
+    resp = await client.put(
+        f"/kubernetes/namespaces/testing/applications/{data.metadata.name}/status",
+        json=failed.serialize(),
+    )
+    assert resp.status == 200
+    stored = await db.get(Application, namespace="testing", name=data.metadata.name)
+    assert stored.status.state == ApplicationState.FAILED
 
 
 async def test_update_application_status_rbac(rbac_allow, config, aiohttp_client):

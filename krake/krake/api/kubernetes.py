@@ -308,17 +308,14 @@ class KubernetesApi(object):
                 reason="No token has been provided or the provided one is invalid."
             )
 
-        # Resource state changed to a READY_FOR state depending on the deleted flag
-        if app.status.state in [
+        # A deleted application always continues to READY_FOR_ACTION.
+        # During migration the same transition is allowed from the cleaning states.
+        if app.metadata.deleted or app.status.state in [
             ApplicationState.WAITING_FOR_CLEANING,
             ApplicationState.DEGRADED,
         ]:
-            if app.metadata.deleted:
-                app.status.state = ApplicationState.READY_FOR_ACTION
-                app.status.shutdown_grace_period = None
-            else:
-                app.status.state = ApplicationState.READY_FOR_ACTION
-                app.status.shutdown_grace_period = None
+            app.status.state = ApplicationState.READY_FOR_ACTION
+            app.status.shutdown_grace_period = None
         await session(request).put(app)
         logger.info(
             "Deleting of application %r (%s) by calling shutdown hook",
@@ -336,6 +333,30 @@ class KubernetesApi(object):
     async def update_application_status(request, body, entity):
         source = getattr(body, "status")
         dest = getattr(entity, "status")
+
+        # Keep the stored shutdown or deletion state when a status update
+        # reports a regular runtime state such as RUNNING. Controller error
+        # states such as FAILED still replace the stored state.
+        if (
+            entity.metadata.deleted
+            and dest.state
+            in (
+                ApplicationState.WAITING_FOR_CLEANING,
+                ApplicationState.READY_FOR_ACTION,
+                ApplicationState.DELETING,
+            )
+            and source.state
+            in (
+                ApplicationState.PENDING,
+                ApplicationState.CREATING,
+                ApplicationState.RUNNING,
+                ApplicationState.RECONCILING,
+                ApplicationState.RESTARTING,
+                ApplicationState.COMPLETED,
+            )
+        ):
+            source.state = dest.state
+            source.shutdown_grace_period = dest.shutdown_grace_period
 
         try:
             dest.update(source)
