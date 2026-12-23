@@ -519,7 +519,8 @@ class KubernetesClient(object):
 
         try:
             resp = requests.put(
-                "http://" + app.status.services["shutdown"] + "/shutdown"
+                "http://" + app.status.services["shutdown"] + "/shutdown",
+                timeout=10,
             )
         except requests.exceptions.RequestException as err:
             if err.response is None:

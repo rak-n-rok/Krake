@@ -808,7 +808,7 @@ class KubernetesApplicationController(Controller):
                         response=resp,
                     )
 
-        if app.status.running_on:
+        if app.status.running_on and app.status.running_on in app.metadata.owners:
             app.metadata.owners.remove(app.status.running_on)
 
         # Clear manifest in status
@@ -1164,8 +1164,7 @@ class KubernetesApplicationController(Controller):
     def _pod_exec(self, core_v1, app_name, app_namespace, command, stdin_bytes=None):
         """Run a command in a pod and return its stdout.
 
-        Write commands must exit on their own, for example ``dd count=1``,
-        because the exec stream cannot close stdin independently.
+        If ``stdin_bytes`` is given, the payload is written to the command.
         """
         try:
             client = stream(
@@ -1213,10 +1212,10 @@ class KubernetesApplicationController(Controller):
             client.close()
 
     def _write_pod_file(self, core_v1, app_name, app_namespace, path, payload):
-        """Write bytes to a file in a pod without the exec stdin channel.
+        """Write bytes to a file in a pod.
 
-        The Kubernetes 36 websocket client drops or truncates stdin frames, so
-        the payload is sent as base64 command arguments and decoded in the pod.
+        The payload is sent as base64 command arguments and decoded in the pod.
+        Empty payloads create an empty file.
         """
         if not payload:
             self._pod_exec(
@@ -1290,11 +1289,7 @@ class KubernetesApplicationController(Controller):
             await asyncio.sleep(1)
 
     async def _wait_for_pod_ready(self, core_v1, name, namespace, timeout=120):
-        """Wait until the named pod reports Ready.
-
-        A pod can already be Running while the container is not yet
-        exec-ready. Volume migration needs a Ready container.
-        """
+        """Wait until the named pod reports the Ready condition."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:

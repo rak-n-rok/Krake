@@ -842,6 +842,12 @@ class KubernetesApplicationObserver(Observer):
 
         status = deepcopy(app.status)
         status.last_observed_manifest = []
+        keep_state = status.state in (
+            ApplicationState.WAITING_FOR_CLEANING,
+            ApplicationState.READY_FOR_ACTION,
+            ApplicationState.DELETING,
+            ApplicationState.MIGRATING,
+        )
 
         # For each observed kubernetes resource of the Application,
         # get its current status on the cluster.
@@ -874,6 +880,11 @@ class KubernetesApplicationObserver(Observer):
                 observed_resource, resp.to_dict()
             )
             status.last_observed_manifest.append(observed_manifest)
+
+        # Keep shutdown, deletion, and migration states while still updating
+        # the observed manifest and container health.
+        if keep_state:
+            status.state = app.status.state
 
         return status
 
