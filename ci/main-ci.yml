@@ -228,7 +228,6 @@ pages:
     - pip install -r docs/requirements.txt
     - pip install --editable ./krakectl
     - pip install --editable ./krake
-    - pip install GitPython
   script:
     - sphinx-build --keep-going docs _build/html
     - mv _build/html public
@@ -260,7 +259,6 @@ pages-development:
     - pip install -r docs/requirements.txt
     - pip install --editable ./krakectl
     - pip install --editable ./krake
-    - pip install GitPython
   script:
     - sphinx-build --keep-going docs _build/html
     - mkdir -p public/development

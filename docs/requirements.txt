@@ -19,6 +19,10 @@ docutils==0.23.1
     #   -r docs/requirements.in
     #   sphinx
     #   sphinx-rtd-theme
+gitdb==4.0.12
+    # via gitpython
+gitpython==3.2.1
+    # via -r docs/requirements.in
 idna==3.22
     # via
     #   -r docs/requirements.in
@@ -42,6 +46,8 @@ requests==2.34.2
     #   sphinx
 roman-numerals==4.1.0
     # via sphinx
+smmap==5.0.3
+    # via gitdb
 snowballstemmer==3.2.1
     # via sphinx
 sphinx==9.2.0
