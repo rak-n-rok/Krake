@@ -3481,6 +3481,7 @@ async def test_transfer_file_copies_through_pod_exec(loop):
     def fake_stream(*args, **kwargs):
         command = kwargs["command"]
         commands.append(command)
+        assert kwargs["binary"] is True
         if command == ["sha256sum", "/krake/model"]:
             return _exec_client(b"abc  /krake/model\n")
         if command == ["cat", "/krake/model"]:
