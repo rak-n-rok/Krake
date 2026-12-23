@@ -3475,7 +3475,14 @@ async def test_transfer_file_copies_through_pod_exec(loop):
     """Copy a volume file through the Kubernetes exec API."""
     controller = KubernetesApplicationController("http://krake.api", worker_count=0)
     payload = b"model-bytes"
-    write_client = _exec_client()
+    write_command = [
+        "sh",
+        "-c",
+        'printf %s "$1" | base64 -d > "$2"',
+        "--",
+        "bW9kZWwtYnl0ZXM=",
+        "/krake/model",
+    ]
     commands = []
 
     def fake_stream(*args, **kwargs):
@@ -3486,9 +3493,9 @@ async def test_transfer_file_copies_through_pod_exec(loop):
             return _exec_client(b"abc  /krake/model\n")
         if command == ["cat", "/krake/model"]:
             return _exec_client(payload)
-        if command == ["dd", "of=/krake/model", f"bs={len(payload)}", "count=1"]:
-            assert kwargs["stdin"] is True
-            return write_client
+        if command == write_command:
+            assert kwargs["stdin"] is False
+            return _exec_client()
         raise AssertionError(command)
 
     with mock.patch(
@@ -3506,8 +3513,6 @@ async def test_transfer_file_copies_through_pod_exec(loop):
     assert commands == [
         ["sha256sum", "/krake/model"],
         ["cat", "/krake/model"],
-        ["dd", "of=/krake/model", f"bs={len(payload)}", "count=1"],
+        write_command,
         ["sha256sum", "/krake/model"],
     ]
-    write_client.write_stdin.assert_called_once_with(payload)
-    write_client.close.assert_called()
