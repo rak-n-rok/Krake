@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import logging
 import json
 import tempfile
@@ -1135,20 +1136,29 @@ class KubernetesApplicationController(Controller):
         app.status.running_on = app.status.scheduled_to
 
     @staticmethod
-    def _read_exec_output(client):
+    def _as_bytes(chunk):
+        """Normalize exec stream chunks to bytes."""
+        if chunk is None:
+            return b""
+        if isinstance(chunk, bytes):
+            return chunk
+        return chunk.encode()
+
+    @classmethod
+    def _read_exec_output(cls, client):
         """Drain stdout and stderr from a non-interactive pod exec stream."""
         stdout = bytearray()
         stderr = bytearray()
         while client.is_open():
             client.update(timeout=1)
             if client.peek_stdout():
-                stdout.extend(client.read_stdout())
+                stdout.extend(cls._as_bytes(client.read_stdout()))
             if client.peek_stderr():
-                stderr.extend(client.read_stderr())
+                stderr.extend(cls._as_bytes(client.read_stderr()))
         if client.peek_stdout():
-            stdout.extend(client.read_stdout())
+            stdout.extend(cls._as_bytes(client.read_stdout()))
         if client.peek_stderr():
-            stderr.extend(client.read_stderr())
+            stderr.extend(cls._as_bytes(client.read_stderr()))
         return bytes(stdout), bytes(stderr), client.returncode
 
     def _pod_exec(self, core_v1, app_name, app_namespace, command, stdin_bytes=None):
@@ -1157,23 +1167,34 @@ class KubernetesApplicationController(Controller):
         Write commands must exit on their own, for example ``dd count=1``,
         because the exec stream cannot close stdin independently.
         """
-        client = stream(
-            core_v1.connect_get_namespaced_pod_exec,
-            app_name,
-            app_namespace,
-            command=command,
-            stderr=True,
-            stdin=stdin_bytes is not None,
-            stdout=True,
-            tty=False,
-            binary=True,
-            _preload_content=False,
-        )
+        try:
+            client = stream(
+                core_v1.connect_get_namespaced_pod_exec,
+                app_name,
+                app_namespace,
+                command=command,
+                stderr=True,
+                stdin=stdin_bytes is not None,
+                stdout=True,
+                tty=False,
+                binary=True,
+                _preload_content=False,
+            )
+        except Exception as exc:
+            cause = exc.__cause__ or exc.__context__
+            detail = f"{type(exc).__name__}: {exc}"
+            if cause is not None:
+                detail = (
+                    f"{detail}; cause={type(cause).__name__}: {cause}"
+                    f" status={getattr(cause, 'status', None)}"
+                    f" reason={getattr(cause, 'reason', None)}"
+                )
+            raise MigrationError(
+                f"Exec {command!r} failed in pod {app_name}: {detail}"
+            ) from exc
         try:
             if stdin_bytes is not None:
-                view = memoryview(stdin_bytes)
-                for offset in range(0, len(view), 32 * 1024):
-                    client.write_stdin(view[offset : offset + 32 * 1024].tobytes())
+                client.write_stdin(stdin_bytes)
 
             stdout, stderr, returncode = self._read_exec_output(client)
             if returncode != 0:
@@ -1182,8 +1203,47 @@ class KubernetesApplicationController(Controller):
                     f"{stderr.decode(errors='replace')}"
                 )
             return stdout
+        except MigrationError:
+            raise
+        except Exception as exc:
+            raise MigrationError(
+                f"Command {command!r} failed in pod {app_name}: {exc}"
+            ) from exc
         finally:
             client.close()
+
+    def _write_pod_file(self, core_v1, app_name, app_namespace, path, payload):
+        """Write bytes to a file in a pod without the exec stdin channel.
+
+        The Kubernetes 36 websocket client drops or truncates stdin frames, so
+        the payload is sent as base64 command arguments and decoded in the pod.
+        """
+        if not payload:
+            self._pod_exec(
+                core_v1,
+                app_name,
+                app_namespace,
+                ["sh", "-c", 'cat /dev/null > "$1"', "--", path],
+            )
+            return
+
+        chunk_size = 24 * 1024
+        for index, offset in enumerate(range(0, len(payload), chunk_size)):
+            chunk = base64.b64encode(payload[offset : offset + chunk_size]).decode()
+            redirect = ">" if index == 0 else ">>"
+            self._pod_exec(
+                core_v1,
+                app_name,
+                app_namespace,
+                [
+                    "sh",
+                    "-c",
+                    f'printf %s "$1" | base64 -d {redirect} "$2"',
+                    "--",
+                    chunk,
+                    path,
+                ],
+            )
 
     async def transfer_file(self, src_cnf, trg_cnf, app_name, app_namespace, file):
 
@@ -1203,20 +1263,8 @@ class KubernetesApplicationController(Controller):
 
                 config.load_kube_config(trg_cnf)
                 core_v1_trg = core_v1_api.CoreV1Api()
-                write_command = ["dd", f"of={file}", "bs=1", "count=0"]
-                if payload:
-                    write_command = [
-                        "dd",
-                        f"of={file}",
-                        f"bs={len(payload)}",
-                        "count=1",
-                    ]
-                self._pod_exec(
-                    core_v1_trg,
-                    app_name,
-                    app_namespace,
-                    write_command,
-                    stdin_bytes=payload,
+                self._write_pod_file(
+                    core_v1_trg, app_name, app_namespace, file, payload
                 )
                 sha_trg = self._pod_exec(
                     core_v1_trg, app_name, app_namespace, ["sha256sum", file]
@@ -1226,16 +1274,48 @@ class KubernetesApplicationController(Controller):
                 tries += 1
                 if tries >= self.migration_max_retries:
                     raise MigrationError("") from exc
+                await asyncio.sleep(1)
                 continue
 
             if sha_trg == sha_src:
                 logger.debug("Migration of %s finished successfully" % file)
                 break
 
-            logger.warning("Migration of %s failed" % file)
+            logger.warning(
+                "Migration of %s failed: src=%r trg=%r", file, sha_src, sha_trg
+            )
             tries += 1
             if tries >= self.migration_max_retries:
                 raise MaxTriesError("")
+            await asyncio.sleep(1)
+
+    async def _wait_for_pod_ready(self, core_v1, name, namespace, timeout=120):
+        """Wait until the named pod reports Ready.
+
+        A pod can already be Running while the container is not yet
+        exec-ready. Volume migration needs a Ready container.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                resp = core_v1.read_namespaced_pod(
+                    name=name,
+                    namespace=namespace,
+                    _request_timeout=5,
+                )
+            except Exception:
+                await asyncio.sleep(1)
+                continue
+            conditions = resp.status.conditions or []
+            if any(
+                condition.type == "Ready" and condition.status == "True"
+                for condition in conditions
+            ):
+                return
+            await asyncio.sleep(1)
+        raise MigrationError(
+            f"Pod {name} in namespace {namespace} did not become Ready"
+        )
 
     async def transfer_data(self, src_cluster, trg_cluster, app):
 
@@ -1262,41 +1342,35 @@ class KubernetesApplicationController(Controller):
 
                             config.load_kube_config(src.name)
                             core_v1_src = core_v1_api.CoreV1Api()
+                            await self._wait_for_pod_ready(
+                                core_v1_src,
+                                manifest["metadata"]["name"],
+                                namespace,
+                            )
 
-                            active = True
-                            while active:
-                                try:
-                                    resp = core_v1_src.read_namespaced_pod(
-                                        name=manifest["metadata"]["name"],
-                                        namespace=namespace,
-                                        _request_timeout=5,
-                                    )
-                                except Exception:
-                                    continue
-                                    # return
-                                if resp.status.phase == "Running":
-                                    active = False
-                                time.sleep(1)
+                            config.load_kube_config(trg.name)
+                            core_v1_trg = core_v1_api.CoreV1Api()
+                            await self._wait_for_pod_ready(
+                                core_v1_trg,
+                                manifest["metadata"]["name"],
+                                namespace,
+                            )
+
+                            config.load_kube_config(src.name)
+                            core_v1_src = core_v1_api.CoreV1Api()
 
                             for volume_mount in container["volumeMounts"]:
-                                try:
-                                    files = stream(
-                                        core_v1_src.connect_get_namespaced_pod_exec,  # noqa: E501
-                                        manifest["metadata"]["name"],
-                                        namespace,
-                                        command=[
-                                            "find",
-                                            volume_mount["mountPath"],
-                                            "-type",
-                                            "f",
-                                        ],
-                                        stderr=True,
-                                        stdin=False,
-                                        stdout=True,
-                                        tty=False,
-                                    )
-                                except Exception:
-                                    raise MigrationError("")
+                                files = self._pod_exec(
+                                    core_v1_src,
+                                    manifest["metadata"]["name"],
+                                    namespace,
+                                    [
+                                        "find",
+                                        volume_mount["mountPath"],
+                                        "-type",
+                                        "f",
+                                    ],
+                                ).decode()
 
                                 files = files.splitlines()
                                 for file in files:
