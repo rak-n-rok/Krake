@@ -26,9 +26,6 @@ from minio import Minio
 
 
 RESCHEDULING_INTERVAL = 10
-# Seconds allowed for the controller to update running_on after the
-# scheduler has written scheduled_to.
-MIGRATION_FINISH_DELAY = 60
 
 
 def test_mnist_application(k8s_clusters):
@@ -42,7 +39,8 @@ def test_mnist_application(k8s_clusters):
        reports it running on the second cluster and wait for the pod to
        become ready there.
     4. Reverse the metric values and verify that the first cluster now
-       scores higher. Wait for ``status.running_on`` to reflect the move.
+       scores higher. Wait for ``status.running_on`` to reflect the move
+       within the rescheduling interval plus the default pod wait.
     5. Wait for the complete hook to remove the application. Check that
        ``saved_model.pb`` and ``variables/variables.index`` are non-empty
        objects in the S3-compatible RustFS bucket after deletion.
@@ -170,7 +168,7 @@ def test_mnist_application(k8s_clusters):
         # higher score.
         app_def.check_running_on(
             first_cluster,
-            within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY,
+            within=RESCHEDULING_INTERVAL + DEFAULT_WAIT_DELAY,
             error_message=f"App was not running on the expected cluster "
             f"{first_cluster}. debug_info: {debug_info}",
         )
