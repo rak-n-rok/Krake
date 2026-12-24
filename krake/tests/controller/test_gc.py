@@ -569,6 +569,42 @@ async def test_cascade_deletion(aiohttp_server, config, db, loop):
         assert not gc.graph._relationships
 
 
+async def test_cascade_deletion_already_deleted_dependent(
+    aiohttp_server, config, db, loop
+):
+    """Finish owner deletion when a dependent is already gone from the API.
+
+    The dependency graph can still list a dependent after that dependent has
+    been removed from the database. Deleting the owner then continues and
+    drops the missing dependent from the graph.
+    """
+    server = await aiohttp_server(create_app(config))
+    gc = GarbageCollector(server_endpoint(server))
+
+    cluster = ClusterFactory(
+        metadata__deleted=fake.date_time(tzinfo=pytz.utc),
+        metadata__finalizers=["cascade_deletion"],
+    )
+    cluster_ref = resource_ref(cluster)
+    gc.graph.add_resource(cluster_ref, cluster.metadata.owners)
+    await db.put(cluster)
+
+    app = ApplicationFactory(
+        metadata__finalizers=["kubernetes_resources_deletion"],
+        metadata__owners=[cluster_ref],
+        status__state=ApplicationState.RUNNING,
+        status__scheduled_to=cluster_ref,
+    )
+    gc.graph.add_resource(resource_ref(app), app.metadata.owners)
+
+    async with Client(url=server_endpoint(server), loop=loop) as client:
+        await gc.prepare(client)
+        await gc.resource_received(cluster)
+
+        assert await is_completely_deleted(cluster, db)
+        assert gc.graph.get_direct_dependents(cluster_ref) == []
+
+
 async def test_cascade_deletion_non_namespaced(aiohttp_server, config, db, loop):
     """Verify that resources without namespace are still handled by the Garbage
     Collector.

@@ -31,6 +31,8 @@ from argparse import ArgumentParser
 from collections import defaultdict
 from copy import deepcopy
 
+from aiohttp import ClientResponseError
+
 from krake import (
     setup_logging,
     search_config,
@@ -469,7 +471,8 @@ class GarbageCollector(Controller):
     async def resource_received(self, resource):
         """Core functionality of the garbage collector. Mark the given resource's
         direct dependents as to be deleted, or remove the deletion finalizer if the
-        resource has no dependent.
+        resource has no remaining dependent. Dependents that are already gone
+        from the API are dropped from the dependency graph.
 
         Args:
             resource (krake.data.serializable.ApiObject): a resource in deletion
@@ -479,28 +482,48 @@ class GarbageCollector(Controller):
         res_ref = resource_ref(resource)
         logger.debug("Received %r", res_ref)
 
-        dependents = self.graph.get_direct_dependents(res_ref)
+        dependents = await self._mark_dependents(
+            list(self.graph.get_direct_dependents(res_ref))
+        )
         if dependents:
-            await self._mark_dependents(dependents)
-        else:
-            logger.debug("Resource has no dependent anymore: %s", resource)
-            await self._remove_cascade_deletion_finalizer(resource)
+            return
+
+        logger.debug("Resource has no dependent anymore: %s", resource)
+        await self._remove_cascade_deletion_finalizer(resource)
 
     async def _mark_dependents(self, dependents):
-        """Request the deletion of a list of resources.
+        """Request deletion of dependents that are still stored by the API.
+
+        A dependent that is already gone is removed from the dependency graph.
+        The remaining dependents are returned so the owner can wait for them.
 
         Args:
             dependents (list[krake.data.core.ResourceRef]): the list of resources to
                 delete.
 
+        Returns:
+            list: dependents that are still present after the deletion request.
+
         """
+        remaining = []
         for dependent in dependents:
             delete_resource = self.get_api_method(dependent, "delete")
 
             logger.info("Mark dependent as deleted: %s", dependent)
 
             kwargs = get_namespace_as_kwargs(dependent.namespace)
-            await delete_resource(name=dependent.name, **kwargs)
+            try:
+                await delete_resource(name=dependent.name, **kwargs)
+            except ClientResponseError as err:
+                if err.status != 404:
+                    raise
+                logger.info("Dependent already deleted: %s", dependent)
+                self.graph.remove_resource(dependent, check_dependents=False)
+                continue
+
+            remaining.append(dependent)
+
+        return remaining
 
     async def _remove_cascade_deletion_finalizer(self, resource):
         """Update the given resource to remove its garbage-collector-specific
