@@ -11,6 +11,7 @@ from krake.api import __version__ as version
 from krake.api.__main__ import main
 from krake.api.app import create_app
 from krake.api.helpers import session, HttpProblem, HttpProblemTitle
+from etcd3.errors import ErrTimeout
 from krake.api.database import revision, TransactionError
 from krake.data import Key
 from krake.data.config import AuthenticationConfiguration, TlsServerConfiguration
@@ -200,6 +201,27 @@ async def test_main_help(loop):
 
     for expression in to_check:
         assert expression in output
+
+
+async def test_etcd_timeout_retry(aiohttp_client, db, config, loop):
+    """Retry the request handler after a transient etcd timeout."""
+    config.etcd.retry_transactions = 1
+    calls = {"count": 0}
+
+    async def flaky_handler(request):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise ErrTimeout("etcdserver: request timed out")
+        return web.json_response({"ok": True})
+
+    app = create_app(config=config)
+    app.router.add_route("GET", "/flaky", flaky_handler)
+
+    client = await aiohttp_client(app)
+    resp = await client.get("/flaky")
+    assert resp.status == 200
+    assert await resp.json() == {"ok": True}
+    assert calls["count"] == 2
 
 
 async def test_transaction_error(aiohttp_client, db, config, loop):
