@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from unittest import mock
 import pytest
-from aiohttp import web, ClientConnectorError
+from aiohttp import web, ClientConnectorError, ClientResponseError
 from asyncio.subprocess import PIPE, STDOUT
 import pytz
 
@@ -353,6 +353,34 @@ async def test_app_creation(aiohttp_server, config, db, loop):
     ]
     assert stored.status.state == ApplicationState.RUNNING
     assert stored.metadata.finalizers[-1] == "kubernetes_resources_deletion"
+
+
+async def test_app_requeued_after_transient_api_error(aiohttp_server, config, db, loop):
+    """Keep a scheduled application queued after a transient API error."""
+    cluster = ClusterFactory()
+    app = ApplicationFactory(
+        status__state=ApplicationState.PENDING,
+        status__scheduled_to=resource_ref(cluster),
+        status__is_scheduled=True,
+        status__running_on=None,
+    )
+    await db.put(cluster)
+    await db.put(app)
+
+    server = await aiohttp_server(create_app(config))
+    async with Client(url=server_endpoint(server), loop=loop) as client:
+        controller = KubernetesApplicationController(
+            server_endpoint(server), worker_count=0
+        )
+        await controller.prepare(client)
+        controller.resource_received = mock.AsyncMock(
+            side_effect=ClientResponseError(status=500, request_info=None, history=None)
+        )
+        await controller.queue.put(app.metadata.uid, app)
+        await controller.handle_resource(run_once=True)
+        await asyncio.sleep(1.1)
+
+    assert app.metadata.uid in controller.queue.dirty
 
 
 @pytest.mark.parametrize("tosca_from", ["dict", "url"])

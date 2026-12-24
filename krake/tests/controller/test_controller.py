@@ -21,10 +21,25 @@ from krake.controller import (
     sigmoid_delay,
     create_ssl_context,
     _extract_ssl_config,
+    api_retry_delay,
 )
 from krake.data.core import WatchEvent, WatchEventType, ListMetadata, RoleList
 from krake.data.kubernetes import ApplicationState
 from tests.controller import SimpleWorker
+
+
+def test_api_retry_delay_uses_exponential_backoff():
+    """Increase the requeue delay after each transient API error."""
+    attempts = {}
+    first = api_retry_delay(attempts, "app")
+    second = api_retry_delay(attempts, "app")
+    third = api_retry_delay(attempts, "app")
+    assert 0.5 <= first <= 1
+    assert 1 <= second <= 2
+    assert 2 <= third <= 4
+    for _ in range(10):
+        delay = api_retry_delay(attempts, "app")
+    assert 15 <= delay <= 30
 
 
 async def test_put_get_done():

@@ -9,7 +9,7 @@ from typing import NamedTuple, Union
 from copy import deepcopy
 
 from functools import total_ordering
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
 
 from krake import utils
 from krake.data.openstack import (
@@ -42,7 +42,14 @@ from .constraints import (
     match_cluster_constraints,
 )
 from .metrics import MetricError, fetch_query, MetricsProviderError
-from .. import Controller, ControllerError, Reflector, WorkQueue
+from .. import (
+    Controller,
+    ControllerError,
+    Reflector,
+    WorkQueue,
+    clear_api_retry,
+    requeue_transient_api_error,
+)
 from ...data.infrastructure import Cloud, GlobalCloud, CloudBinding, CloudState
 
 logger = logging.getLogger(__name__)
@@ -308,6 +315,7 @@ class Handler(object):
         self.api = api
         self.core_api = core_api
         self.infrastructure_api = infrastructure_api
+        self.api_retries = {}
 
     @staticmethod
     def select_maximum(ranked):
@@ -677,6 +685,19 @@ class KubernetesApplicationHandler(Handler):
                     )
                 await self.kubernetes_application_received(app)
                 app.status.retries = app.spec.backoff_limit
+                clear_api_retry(self.api_retries, key)
+            except ClientResponseError as err:
+                await requeue_transient_api_error(
+                    self.queue,
+                    self.api_retries,
+                    key,
+                    app,
+                    err,
+                    lambda: self.api.read_application_async(
+                        namespace=app.metadata.namespace,
+                        name=app.metadata.name,
+                    ),
+                )
             except WaitingOnCluster:
                 await self.queue.put(app.metadata.uid, app, delay=30)
                 logger.debug(f"{app.metadata.name}: scheduled retry in 30 seconds")
@@ -1432,6 +1453,19 @@ class KubernetesClusterHandler(Handler):
                         cluster,
                         delay=self.cluster_creation_deletion_retention,
                     )
+                clear_api_retry(self.api_retries, key)
+            except ClientResponseError as err:
+                await requeue_transient_api_error(
+                    self.queue,
+                    self.api_retries,
+                    key,
+                    cluster,
+                    err,
+                    lambda: self.kubernetes_api.read_cluster(
+                        namespace=cluster.metadata.namespace,
+                        name=cluster.metadata.name,
+                    ),
+                )
             except ControllerError as error:
                 cluster.status.reason = Reason(code=error.code, message=error.message)
                 cluster.status.state = ClusterState.FAILED
@@ -1679,6 +1713,19 @@ class OpenstackHandler(Handler):
                 # TODO: API for supporting different application types
                 logger.debug("Handling %r", cluster)
                 await self.schedule_magnum_cluster(cluster)
+                clear_api_retry(self.api_retries, key)
+            except ClientResponseError as err:
+                await requeue_transient_api_error(
+                    self.queue,
+                    self.api_retries,
+                    key,
+                    cluster,
+                    err,
+                    lambda: self.api.read_magnum_cluster(
+                        namespace=cluster.metadata.namespace,
+                        name=cluster.metadata.name,
+                    ),
+                )
             except ControllerError as error:
                 cluster.status.reason = Reason(code=error.code, message=error.message)
                 cluster.status.state = MagnumClusterState.FAILED

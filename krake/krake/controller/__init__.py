@@ -8,6 +8,7 @@ paradigms to implement a simple "control loop mechanism" in Python.
 import asyncio
 import logging
 import os.path
+import random
 import signal
 
 from copy import deepcopy
@@ -18,13 +19,76 @@ from contextlib import suppress
 from krake.data.core import WatchEventType, resource_ref
 from yarl import URL
 import ssl
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
 
 from krake.client import Client
 from krake.utils import get_event_loop
 from krake.data.kubernetes import Cluster, Application
 
 logger = logging.getLogger(__name__)
+
+API_RETRY_BASE_DELAY = 1
+API_RETRY_MAX_DELAY = 30
+
+
+def api_retry_delay(attempts, key):
+    """Return the next backoff delay for a queue key and record the attempt.
+
+    The delay grows exponentially and includes jitter so concurrent retries
+    spread over time.
+
+    Args:
+        attempts (dict): retry counters keyed by queue key.
+        key: queue key of the resource being retried.
+
+    Returns:
+        float: delay in seconds before the resource is processed again.
+    """
+    attempt = attempts.get(key, 0)
+    attempts[key] = attempt + 1
+    delay = min(API_RETRY_BASE_DELAY * (2**attempt), API_RETRY_MAX_DELAY)
+    return delay * random.uniform(0.5, 1.0)
+
+
+def clear_api_retry(attempts, key):
+    """Drop the retry counter of a queue key after successful handling."""
+    attempts.pop(key, None)
+
+
+async def requeue_transient_api_error(queue, attempts, key, resource, err, refresh):
+    """Reload a resource and put it back on the queue after a transient API error.
+
+    A missing resource ends the current handling. Conflict and server errors
+    reload the stored resource and enqueue it with exponential backoff
+    and jitter.
+
+    Args:
+        queue (WorkQueue): queue that owns the resource.
+        attempts (dict): retry counters keyed by queue key.
+        key: queue key of the resource.
+        resource: resource that failed to be processed.
+        err (ClientResponseError): API error raised while handling the resource.
+        refresh: coroutine that reads the current resource from the API.
+    """
+    name = getattr(getattr(resource, "metadata", None), "name", str(key))
+    if err.status == 404:
+        logger.info("%s is already gone from the API", name)
+        clear_api_retry(attempts, key)
+        return
+    if err.status != 409 and err.status < 500:
+        raise err
+
+    delay = api_retry_delay(attempts, key)
+    logger.warning("Retry %s after API error %s in %.2fs", name, err.status, delay)
+    try:
+        fresh = await refresh()
+    except ClientResponseError as read_err:
+        if read_err.status == 404:
+            logger.info("%s is already gone from the API", name)
+            clear_api_retry(attempts, key)
+            return
+        raise
+    await queue.put(key, fresh, delay=delay)
 
 
 class WorkQueue(object):
@@ -552,6 +616,7 @@ class Controller(object):
         self.tasks = []
         self.max_retry = 3
         self.burst_time = 10
+        self.api_retries = {}
 
         # Create client parameters
         self.ssl_context = ssl_context

@@ -6,11 +6,18 @@ from copy import deepcopy
 from functools import partial
 from datetime import timedelta
 
+from aiohttp import ClientResponseError
 from kubernetes_asyncio.client.rest import ApiException
 
 from ..hooks import listen, HookType
 from krake.client.kubernetes import KubernetesApi
-from krake.controller import Controller, Reflector, ControllerError
+from krake.controller import (
+    Controller,
+    Reflector,
+    ControllerError,
+    clear_api_retry,
+    requeue_transient_api_error,
+)
 from krake.controller.kubernetes.hooks import (
     register_observer,
     unregister_observer,
@@ -243,6 +250,19 @@ class KubernetesClusterController(Controller):
                         f"{cluster.metadata.name} retry counter reset to "
                         f"{cluster.status.retries}"
                     )
+                    clear_api_retry(self.api_retries, key)
+            except ClientResponseError as err:
+                await requeue_transient_api_error(
+                    self.queue,
+                    self.api_retries,
+                    key,
+                    cluster,
+                    err,
+                    lambda: self.kubernetes_api.read_cluster(
+                        namespace=cluster.metadata.namespace,
+                        name=cluster.metadata.name,
+                    ),
+                )
             except ApiException as error:
                 cluster.status.reason = Reason(
                     code=ReasonCode.KUBERNETES_ERROR, message=str(error)

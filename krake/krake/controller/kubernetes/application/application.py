@@ -27,7 +27,13 @@ from krake.data.hooks.enums import ShutdownHookFailureStrategy
 
 from ..hooks import listen, HookType
 from krake.client.kubernetes import KubernetesApi
-from krake.controller import Controller, Reflector, ControllerError
+from krake.controller import (
+    Controller,
+    Reflector,
+    ControllerError,
+    clear_api_retry,
+    requeue_transient_api_error,
+)
 from krake.controller.kubernetes.hooks import (
     register_observer,
     unregister_observer,
@@ -636,6 +642,7 @@ class KubernetesApplicationController(Controller):
             key, app = await self.queue.get()
             try:
                 await self.resource_received(app)
+                clear_api_retry(self.api_retries, key)
             except (ClientConnectorError, ApiException) as error:
                 app.status.reason = Reason(
                     code=ReasonCode.KUBERNETES_ERROR, message=str(error)
@@ -667,6 +674,18 @@ class KubernetesApplicationController(Controller):
                     namespace=app.metadata.namespace,
                     name=app.metadata.name,
                     body=app,
+                )
+            except ClientResponseError as err:
+                await requeue_transient_api_error(
+                    self.queue,
+                    self.api_retries,
+                    key,
+                    app,
+                    err,
+                    lambda: self.kubernetes_api.read_application_async(
+                        namespace=app.metadata.namespace,
+                        name=app.metadata.name,
+                    ),
                 )
             finally:
                 await self.queue.done(key)
