@@ -425,13 +425,54 @@ class KubernetesApplicationController(Controller):
         self.hooks.complete.external_endpoint = final_url
 
     @staticmethod
+    def _manifest_dict(manifest):
+        """Return a manifest as a dictionary.
+
+        Args:
+            manifest (dict or serializable): Kubernetes object from the
+                application specification.
+
+        Returns:
+            dict: mapping representation of the manifest.
+        """
+        if isinstance(manifest, dict):
+            return manifest
+        if hasattr(manifest, "serialize"):
+            return manifest.serialize()
+        return {}
+
+    @staticmethod
+    def _writable_volume_names(manifest):
+        """Return volume names whose data must be copied during migration."""
+        names = set()
+        for volume in manifest.get("spec", {}).get("volumes", []) or []:
+            if not isinstance(volume, dict):
+                continue
+            if any(
+                key in volume
+                for key in ("emptyDir", "persistentVolumeClaim", "hostPath")
+            ):
+                names.add(volume.get("name"))
+        return names
+
+    @staticmethod
     def check_for_volumes(app):
+        """Return whether the application mounts a volume with migratable data.
+
+        Migratable volumes are emptyDir, persistentVolumeClaim and hostPath.
+        ConfigMaps, Secrets and projected volumes are created again from the
+        manifest on the target cluster.
+        """
         for manifest in app.spec.manifest:
             try:
-                containers = manifest.get("spec", {}).get("containers", [])
-                for container in containers:
-                    if container.get("volumeMounts"):
-                        return True
+                manifest = KubernetesApplicationController._manifest_dict(manifest)
+                writable = KubernetesApplicationController._writable_volume_names(
+                    manifest
+                )
+                for container in manifest.get("spec", {}).get("containers", []):
+                    for mount in container.get("volumeMounts", []) or []:
+                        if mount.get("name") in writable:
+                            return True
             except Exception:
                 continue
         return False
@@ -923,13 +964,14 @@ class KubernetesApplicationController(Controller):
 
     async def _handle_shutdown_failure_async(self, app: Application):
         logger.error(
-            "Graceful shutdown of application {app.metadata.name!r} failed."
-            " View the logs of the application for more information."
+            "Graceful shutdown of application %r failed."
+            " View the logs of the application for more information.",
+            app.metadata.name,
         )
 
         if self._has_shutdown_strategy(app, ShutdownHookFailureStrategy.DELETE):
             await self._delete_application_async(app)
-            logger.info("Deleting application {app.metadata.name!r}.")
+            logger.info("Deleting application %r.", app.metadata.name)
             return
 
         # else strategy 'give_up'
@@ -946,15 +988,26 @@ class KubernetesApplicationController(Controller):
         )
 
     async def _check_shutdown_success_async(self, app: Application) -> bool:
+        """Wait for the shutdown grace period and report whether it succeeded.
+
+        A missing application means the deletion finished. A stored
+        application without a deletion timestamp succeeds when its state
+        has left WAITING_FOR_CLEANING.
+
+        Args:
+            app (Application): application whose shutdown is being checked.
+
+        Returns:
+            bool: True if the shutdown completed, False otherwise.
+        """
         await asyncio.sleep(
             app.spec.shutdown_grace_time
             if app.spec.shutdown_grace_time is not None
             else self.hooks.shutdown.timeout
         )
 
-        # check if application still exists
         try:
-            await self.kubernetes_api.read_application_async(
+            stored = await self.kubernetes_api.read_application_async(
                 namespace=app.metadata.namespace,
                 name=app.metadata.name,
             )
@@ -963,7 +1016,10 @@ class KubernetesApplicationController(Controller):
                 return True
             raise
 
-        return False
+        return (
+            stored.metadata.deleted is None
+            and stored.status.state is not ApplicationState.WAITING_FOR_CLEANING
+        )
 
     def _has_shutdown_strategy(
         self, app: Application, strategy: ShutdownHookFailureStrategy
@@ -1332,8 +1388,14 @@ class KubernetesApplicationController(Controller):
             for manifest in app.spec.manifest:
                 if manifest["kind"] == "Pod":
                     namespace = getattr(manifest["metadata"], "namespace", "default")
+                    writable = self._writable_volume_names(manifest)
                     for container in manifest["spec"]["containers"]:
-                        if "volumeMounts" in container:
+                        mounts = [
+                            mount
+                            for mount in container.get("volumeMounts", []) or []
+                            if mount.get("name") in writable
+                        ]
+                        if mounts:
 
                             config.load_kube_config(src.name)
                             core_v1_src = core_v1_api.CoreV1Api()
@@ -1354,7 +1416,7 @@ class KubernetesApplicationController(Controller):
                             config.load_kube_config(src.name)
                             core_v1_src = core_v1_api.CoreV1Api()
 
-                            for volume_mount in container["volumeMounts"]:
+                            for volume_mount in mounts:
                                 files = self._pod_exec(
                                     core_v1_src,
                                     manifest["metadata"]["name"],

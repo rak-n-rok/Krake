@@ -275,6 +275,28 @@ async def test_shutdown_success_check_success(
     controller._handle_shutdown_failure_async.assert_not_called()
 
 
+@patch.object(KubernetesClient, KubernetesClient.shutdown_async.__name__, AsyncMock())
+async def test_shutdown_success_check_migration(
+    app_shutdown_hook: Application, controller: KubernetesApplicationController
+):
+    """Treat a stored migrating application as a completed shutdown.
+
+    After the grace period the application remains in the API with state
+    MIGRATING. The failure strategy stays unused.
+    """
+    controller._handle_shutdown_failure_async = MagicMock()
+
+    migrating = deepcopy(app_shutdown_hook)
+    migrating.metadata.deleted = None
+    migrating.status.state = ApplicationState.MIGRATING
+    controller.kubernetes_api.read_application_async = AsyncMock(return_value=migrating)
+
+    await controller._shutdown_task_async(app_shutdown_hook)
+
+    controller.kubernetes_api.read_application_async.assert_called_once()
+    controller._handle_shutdown_failure_async.assert_not_called()
+
+
 # endregion Check shutdown success
 
 # endregion Unit tests
