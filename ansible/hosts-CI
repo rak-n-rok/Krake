@@ -55,6 +55,9 @@ all:
           network: krake-$CI_PIPELINE_ID-network
 
     krake_apps:
+      vars:
+        flavor: M.mem+
+        etcd_data_tmpfs: true
       hosts:
         krake-$CI_PIPELINE_ID-app:
           hostname: krake-$CI_PIPELINE_ID-app

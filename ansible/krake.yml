@@ -486,6 +486,24 @@
           environment:
             - DOCKER_BUILDKIT: 1
 
+        - name: Create etcd data directory
+          become_user: root
+          when: etcd_data_tmpfs | default(false) | bool
+          file:
+            path: /srv/docker/etcd
+            state: directory
+            mode: "0755"
+
+        - name: Mount CI etcd data on tmpfs
+          become_user: root
+          when: etcd_data_tmpfs | default(false) | bool
+          mount:
+            path: /srv/docker/etcd
+            src: tmpfs
+            fstype: tmpfs
+            opts: size=512m,mode=0755
+            state: mounted
+
         - name: Start Krake infrastructure
           community.docker.docker_compose_v2:
             project_src: "{{ git_dir }}/docker"
