@@ -5,23 +5,39 @@ import json
 
 from aiohttp import web, hdrs
 
+from etcd3.errors import (
+    ErrNoLeader,
+    ErrTimeout,
+    ErrTimeoutDueToConnectionLost,
+    ErrTimeoutDueToLeaderFail,
+    ErrUnhealthy,
+)
 from krake.api.helpers import HttpProblemError, HttpProblem, HttpProblemTitle
 
 from .database import TransactionError
 
+TRANSIENT_ETCD_ERRORS = (
+    ErrTimeout,
+    ErrTimeoutDueToConnectionLost,
+    ErrTimeoutDueToLeaderFail,
+    ErrNoLeader,
+    ErrUnhealthy,
+)
+
 
 def retry_transaction(retry=1):
-    """Middleware factory for transaction error handling.
+    """Middleware factory for database retry handling.
 
-    If a :class:`.database.TransactionError` occurs, the request handler is retried for
-    the specified number of times. If the transaction error persists, a *409 Conflict*
-    HTTP exception is raised.
+    A :class:`.database.TransactionError` or a transient etcd timeout retries
+    the request handler. A remaining transaction conflict becomes *409
+    Conflict*. A remaining etcd timeout is raised to the caller.
 
     Args:
-        retry (int, optional): Number of retries if a transaction error occurs.
+        retry (int, optional): Number of retries after a failed database
+            transaction or a transient etcd timeout.
 
     Returns:
-        coroutine: aiohttp middleware handling transaction errors.
+        coroutine: aiohttp middleware handling database retries.
 
     """
 
@@ -29,11 +45,15 @@ def retry_transaction(retry=1):
     #     handlers (like for SQLAlchemy engines)
     @web.middleware
     async def retry_transaction_middleware(request, handler):
-        for _ in range(retry + 1):
+        for attempt in range(retry + 1):
             try:
                 return await handler(request)
             except TransactionError as err:
-                request.app.logger.warn("Transaction failed (%s)", err)
+                request.app.logger.warning("Transaction failed (%s)", err)
+            except TRANSIENT_ETCD_ERRORS as err:
+                request.app.logger.warning("Database request timed out (%s)", err)
+                if attempt == retry:
+                    raise
 
         problem = HttpProblem(
             detail="Concurrent writes to database",

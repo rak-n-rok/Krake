@@ -37,7 +37,10 @@ class EtcdConfiguration(Serializable):
     retry_transactions: int = field(
         default=1,
         metadata={
-            "help": "Number of retry for a transaction with the database that failed."
+            "help": (
+                "Number of retries after a failed database transaction or a "
+                "transient etcd timeout."
+            )
         },
     )
 

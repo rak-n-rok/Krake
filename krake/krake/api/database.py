@@ -35,9 +35,24 @@ from enum import Enum, auto
 from aiohttp import ClientResponse
 from etcd3 import Txn
 from etcd3.aio_client import AioClient, ModelizedStreamResponse
-from etcd3.errors import get_client_error
+from etcd3.errors import (
+    ErrNoLeader,
+    ErrTimeout,
+    ErrTimeoutDueToConnectionLost,
+    ErrTimeoutDueToLeaderFail,
+    ErrUnhealthy,
+    get_client_error,
+)
 from semantic_version import Version
 import requests
+
+TRANSIENT_WRITE_ERRORS = (
+    ErrTimeout,
+    ErrTimeoutDueToConnectionLost,
+    ErrTimeoutDueToLeaderFail,
+    ErrNoLeader,
+    ErrUnhealthy,
+)
 
 
 class DatabaseError(Exception):
@@ -333,6 +348,8 @@ class Session(object):
 
         If the transaction is successful, the revision of the instance will
         updated to the revision returned by the transaction response.
+        A transient etcd timeout succeeds when the stored value already
+        matches the written object.
 
         Args:
             instance (krake.data.serializable.Serializable): Serializable object that
@@ -357,7 +374,14 @@ class Session(object):
             # Update existing key. Ensure the key was not modified.
             txn.compare(txn.key(key).mod == rev.modified)
 
-        resp = await txn.commit()
+        try:
+            resp = await txn.commit()
+        except TRANSIENT_WRITE_ERRORS:
+            stored = await self._stored_value(key)
+            if stored is None or self._kv_text(stored.value) != value:
+                raise
+            instance.__revision__ = Revision.from_kv(stored)
+            return
 
         if not resp.succeeded:
             if rev is None:
@@ -377,13 +401,27 @@ class Session(object):
                 modified=resp.header.revision, version=rev.version + 1
             )
 
+    async def _stored_value(self, key):
+        """Return the current etcd key-value pair, or None if the key is absent."""
+        resp = await self.client.range(key)
+        if not resp.kvs:
+            return None
+        return resp.kvs[0]
+
+    @staticmethod
+    def _kv_text(value):
+        if isinstance(value, bytes):
+            return value.decode()
+        return value
+
     async def delete(self, instance):
         """Delete a given instance from etcd.
 
         A transaction is used ensuring the etcd key was not modified
         in-between. If the transaction is successful, the revision of the
         instance will be updated to the revision returned by the transaction
-        response.
+        response. A transient etcd timeout succeeds when the key is already
+        gone.
 
         Args:
             instance (object): Serializable object that should be deleted
@@ -403,7 +441,13 @@ class Session(object):
         txn.compare(txn.key(key).mod == rev.modified)
         txn.success(txn.delete(key))
 
-        resp = await txn.commit()
+        try:
+            resp = await txn.commit()
+        except TRANSIENT_WRITE_ERRORS:
+            if await self._stored_value(key) is None:
+                instance.__revision__ = rev._replace(version=0)
+                return
+            raise
 
         if not resp.succeeded:
             raise TransactionError("Key was modified")

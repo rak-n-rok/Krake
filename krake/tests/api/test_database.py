@@ -1,8 +1,11 @@
 import json
 from dataclasses import field
+from unittest.mock import patch
 import factory
 import pytest
 
+from etcd3 import Txn
+from etcd3.errors import ErrTimeout
 from krake.data import Key
 from krake.data.serializable import Serializable
 from krake.api.database import EventType, Revision, revision, TransactionError
@@ -53,6 +56,55 @@ async def test_put_add(db, etcd_client, loop):
 
     assert model.id == data.id
     assert model.name == data.name
+
+
+async def test_put_succeeds_when_timeout_follows_committed_write(db):
+    """Accept a write that is already stored after an etcd timeout."""
+    data = MyModelFactory()
+    real_commit = Txn.commit
+
+    async def commit_then_timeout(txn):
+        await real_commit(txn)
+        raise ErrTimeout("etcdserver: request timed out")
+
+    with patch.object(Txn, "commit", commit_then_timeout):
+        await db.put(data)
+
+    stored = await db.get(MyModel, id=data.id)
+    assert stored.name == data.name
+    assert revision(data).version == 1
+
+
+async def test_put_raises_timeout_when_write_is_absent(db):
+    """Keep an etcd timeout when the write is not stored."""
+    data = MyModelFactory()
+
+    async def timeout_without_write(txn):
+        raise ErrTimeout("etcdserver: request timed out")
+
+    with patch.object(Txn, "commit", timeout_without_write):
+        with pytest.raises(ErrTimeout):
+            await db.put(data)
+
+    assert await db.get(MyModel, id=data.id) is None
+    assert revision(data) is None
+
+
+async def test_delete_succeeds_when_timeout_follows_committed_delete(db):
+    """Accept a deletion that is already stored after an etcd timeout."""
+    data = MyModelFactory()
+    await db.put(data)
+    real_commit = Txn.commit
+
+    async def commit_then_timeout(txn):
+        await real_commit(txn)
+        raise ErrTimeout("etcdserver: request timed out")
+
+    with patch.object(Txn, "commit", commit_then_timeout):
+        await db.delete(data)
+
+    assert await db.get(MyModel, id=data.id) is None
+    assert revision(data).version == 0
 
 
 async def test_put_key_already_exists(db, etcd_client):
