@@ -3,12 +3,16 @@ import logging
 import pytest
 from contextlib import suppress
 from functools import partial
-from unittest.mock import Mock
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from aiohttp import web
 from krake.client.core import CoreApi
 from krake.test_utils import server_endpoint, with_timeout
-from aiohttp import ClientConnectorError
+from aiohttp import (
+    ClientConnectionError,
+    ClientConnectorError,
+    ClientResponseError,
+)
 from krake.data.config import TlsClientConfiguration
 from tests.factories.kubernetes import ApplicationFactory, ApplicationStatusFactory
 from krake.controller import (
@@ -21,10 +25,76 @@ from krake.controller import (
     sigmoid_delay,
     create_ssl_context,
     _extract_ssl_config,
+    api_retry_delay,
+    requeue_transient_api_error,
 )
 from krake.data.core import WatchEvent, WatchEventType, ListMetadata, RoleList
 from krake.data.kubernetes import ApplicationState
 from tests.controller import SimpleWorker
+
+
+def test_api_retry_delay_uses_exponential_backoff():
+    """Increase the requeue delay after each transient API error."""
+    attempts = {}
+    first = api_retry_delay(attempts, "app")
+    second = api_retry_delay(attempts, "app")
+    third = api_retry_delay(attempts, "app")
+    assert 0.5 <= first <= 1
+    assert 1 <= second <= 2
+    assert 2 <= third <= 4
+    for _ in range(10):
+        delay = api_retry_delay(attempts, "app")
+    assert 15 <= delay <= 30
+
+
+def api_error(status):
+    return ClientResponseError(status=status, request_info=Mock(), history=())
+
+
+async def test_requeue_repeats_reload_while_api_is_unavailable(loop):
+    """Queue the current resource once the API answers again."""
+    queue = Mock(put=AsyncMock())
+    attempts = {}
+    refresh = AsyncMock(
+        side_effect=[api_error(500), ClientConnectionError(), api_error(409), "fresh"]
+    )
+
+    with patch("krake.controller.asyncio.sleep", AsyncMock()) as sleep:
+        await requeue_transient_api_error(
+            queue, attempts, "key", "stale", api_error(500), refresh
+        )
+
+    assert sleep.await_count == 3
+    queue.put.assert_awaited_once_with("key", "fresh", delay=ANY)
+    assert attempts == {"key": 4}
+
+
+@pytest.mark.parametrize("missing", ["request", "reload"])
+async def test_requeue_drops_missing_resource(missing, loop):
+    """Stop retrying a resource that the API no longer stores."""
+    queue = Mock(put=AsyncMock())
+    attempts = {"key": 1}
+    err = api_error(404 if missing == "request" else 500)
+    refresh = AsyncMock(side_effect=api_error(404))
+
+    await requeue_transient_api_error(queue, attempts, "key", "stale", err, refresh)
+
+    queue.put.assert_not_awaited()
+    assert attempts == {}
+
+
+@pytest.mark.parametrize("failing", ["request", "reload"])
+async def test_requeue_raises_permanent_error(failing, loop):
+    """Raise an API error that a repeated request cannot fix."""
+    queue = Mock(put=AsyncMock())
+    err = api_error(403 if failing == "request" else 500)
+    refresh = AsyncMock(side_effect=api_error(403))
+
+    with pytest.raises(ClientResponseError) as raised:
+        await requeue_transient_api_error(queue, {}, "key", "stale", err, refresh)
+
+    assert raised.value.status == 403
+    queue.put.assert_not_awaited()
 
 
 async def test_put_get_done():

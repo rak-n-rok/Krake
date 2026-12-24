@@ -42,7 +42,14 @@ from krake import (
 from krake.client.infrastructure import InfrastructureApi
 from krake.client.core import CoreApi
 from krake.client.openstack import OpenStackApi
-from krake.controller import Controller, run, Reflector, create_ssl_context
+from krake.controller import (
+    Controller,
+    run,
+    Reflector,
+    create_ssl_context,
+    clear_api_retry,
+    requeue_transient_api_error,
+)
 from krake.data.config import ControllerConfiguration
 from krake.data.core import (
     resource_ref,
@@ -423,6 +430,18 @@ class GarbageCollector(Controller):
                 ",".join(map(str, err.dependents)),
             )
 
+    async def _reload_resource(self, resource):
+        """Read the current revision of a resource from the API."""
+        if isinstance(resource, Application):
+            api = self.apis[(resource.api, resource.kind)]
+            return await api.read_application_async(
+                namespace=resource.metadata.namespace,
+                name=resource.metadata.name,
+            )
+        read = self.get_api_method(resource, "read")
+        kwargs = get_namespace_as_kwargs(resource.metadata.namespace)
+        return await read(name=resource.metadata.name, **kwargs)
+
     def get_api_method(self, reference, verb):
         """Retrieve the client method of the API of the given resource to do the given
         action.
@@ -462,6 +481,16 @@ class GarbageCollector(Controller):
             try:
                 logger.debug("Handling resource %s", resource)
                 await self.resource_received(resource)
+                clear_api_retry(self.api_retries, key)
+            except ClientResponseError as err:
+                await requeue_transient_api_error(
+                    self.queue,
+                    self.api_retries,
+                    key,
+                    resource,
+                    err,
+                    lambda: self._reload_resource(resource),
+                )
             finally:
                 await self.queue.done(key)
 

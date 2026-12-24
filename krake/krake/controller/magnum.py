@@ -71,7 +71,15 @@ from krake.data.kubernetes import (
     ClusterCloudConstraints as KubernetesClusterCloudConstraints,
     CloudConstraints as KubernetesCloudConstraints,
 )
-from . import Controller, ControllerError, create_ssl_context, run, Reflector
+from . import (
+    Controller,
+    ControllerError,
+    create_ssl_context,
+    run,
+    Reflector,
+    clear_api_retry,
+    requeue_transient_api_error,
+)
 
 
 DELETION_FINALIZER = "magnum_cluster_deletion"
@@ -241,6 +249,19 @@ class MagnumClusterController(Controller):
             key, cluster = await self.queue.get()
             try:
                 await self.process_cluster(cluster)
+                clear_api_retry(self.api_retries, key)
+            except ClientResponseError as err:
+                await requeue_transient_api_error(
+                    self.queue,
+                    self.api_retries,
+                    key,
+                    cluster,
+                    err,
+                    lambda: self.openstack_api.read_magnum_cluster(
+                        namespace=cluster.metadata.namespace,
+                        name=cluster.metadata.name,
+                    ),
+                )
             finally:
                 await self.queue.done(key)
             if run_once:
