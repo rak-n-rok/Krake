@@ -11,7 +11,7 @@ from functools import partial
 from datetime import timedelta
 import traceback
 from requests.exceptions import ConnectionError
-from aiohttp import ClientResponseError, ClientConnectorError
+from aiohttp import ClientError, ClientResponseError, ClientConnectorError
 from krake.controller.kubernetes.client import KubernetesClient
 
 from kubernetes import config
@@ -32,6 +32,7 @@ from krake.controller import (
     Reflector,
     ControllerError,
     clear_api_retry,
+    is_transient_api_error,
     requeue_transient_api_error,
 )
 from krake.controller.kubernetes.hooks import (
@@ -46,6 +47,9 @@ from krake.data.kubernetes import Application, ApplicationState
 from ..tosca import ToscaParserException
 
 logger = logging.getLogger(__name__)
+
+# Seconds between two shutdown acknowledgement checks.
+SHUTDOWN_POLL_INTERVAL = 1
 
 
 class InvalidStateError(ControllerError):
@@ -1006,8 +1010,8 @@ class KubernetesApplicationController(Controller):
             f"state ApplicationState.WAITING_FOR_CLEANING"
         )
 
-    async def _check_shutdown_success_async(self, app: Application) -> bool:
-        """Wait for the shutdown grace period and report whether it succeeded.
+    async def _shutdown_acknowledged_async(self, app: Application) -> bool:
+        """Report whether the application has acknowledged the shutdown request.
 
         A missing application means the deletion finished. A stored
         application without a deletion timestamp succeeds when its state
@@ -1017,14 +1021,8 @@ class KubernetesApplicationController(Controller):
             app (Application): application whose shutdown is being checked.
 
         Returns:
-            bool: True if the shutdown completed, False otherwise.
+            bool: True if the shutdown was acknowledged, False otherwise.
         """
-        await asyncio.sleep(
-            app.spec.shutdown_grace_time
-            if app.spec.shutdown_grace_time is not None
-            else self.hooks.shutdown.timeout
-        )
-
         try:
             stored = await self.kubernetes_api.read_application_async(
                 namespace=app.metadata.namespace,
@@ -1039,6 +1037,42 @@ class KubernetesApplicationController(Controller):
             stored.metadata.deleted is None
             and stored.status.state is not ApplicationState.WAITING_FOR_CLEANING
         )
+
+    async def _check_shutdown_success_async(self, app: Application) -> bool:
+        """Poll for the shutdown acknowledgement until the grace period ends.
+
+        The grace period is the maximum wait. The check returns as soon as
+        the application acknowledges the shutdown. A transient API error
+        counts as a missing acknowledgement and is checked again.
+
+        Args:
+            app (Application): application whose shutdown is being checked.
+
+        Returns:
+            bool: True if the shutdown completed, False otherwise.
+        """
+        timeout = (
+            app.spec.shutdown_grace_time
+            if app.spec.shutdown_grace_time is not None
+            else self.hooks.shutdown.timeout
+        )
+        elapsed = 0
+        while True:
+            try:
+                if await self._shutdown_acknowledged_async(app):
+                    return True
+            except ClientError as err:
+                if not is_transient_api_error(err):
+                    raise
+                logger.warning(
+                    "Shutdown check of %r failed: %s", app.metadata.name, err
+                )
+            remaining = timeout - elapsed
+            if remaining <= 0:
+                return False
+            delay = min(SHUTDOWN_POLL_INTERVAL, remaining)
+            await asyncio.sleep(delay)
+            elapsed += delay
 
     def _has_shutdown_strategy(
         self, app: Application, strategy: ShutdownHookFailureStrategy
