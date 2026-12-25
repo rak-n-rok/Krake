@@ -24,6 +24,8 @@ DEFAULT_DELETION_DELAY = 180
 TRANSIENT_TIMEOUT = 90
 # A single observation allows one CLI round trip, including the etcd request.
 SINGLE_PROBE_TIMEOUT = 10
+# Seconds observed to confirm that a negative condition stays true.
+NEGATIVE_HOLD_DELAY = 10
 TRANSIENT_MARKERS = (
     "INTERNAL_SERVER_ERROR",
     "internal-server-error",
@@ -324,6 +326,30 @@ def run(
                 raise error
             delay = min(delay, remaining)
         time.sleep(delay)
+
+
+def hold_condition(command, condition, hold=NEGATIVE_HOLD_DELAY):
+    """Keep a condition true for ``hold`` seconds.
+
+    The command is polled until the hold period ends. The first failed
+    observation raises the condition error.
+
+    Args:
+        command: command passed to :func:`run`.
+        condition (callable): check applied to every observation.
+        hold (int): seconds the condition must remain true.
+
+    Returns:
+        Response: last successful observation.
+    """
+    deadline = time.monotonic() + hold
+    response = None
+    while True:
+        response = run(command, condition=condition, retry=0, timeout=0)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return response
+        time.sleep(min(POLL_INTERVAL, remaining))
 
 
 def check_app_state(state, error_message, reason=None):
