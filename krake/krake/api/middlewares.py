@@ -65,11 +65,14 @@ def retry_transaction(retry=1):
 
 
 def error_log():
-    """Middleware factory for logging exceptions in request handlers
+    """Log unexpected exceptions raised by request handlers.
+
+    HTTP exceptions, API problem responses and cancelled requests are
+    reraised. Other exceptions are written to the application logger
+    with a traceback and then reraised.
 
     Returns:
-        aiohttp middleware catching every exception logging it to the passed
-        logger and reraising the exception.
+        aiohttp middleware that logs unexpected handler exceptions.
 
     """
 
@@ -77,7 +80,7 @@ def error_log():
     async def logging_middleware(request, handler):
         try:
             return await handler(request)
-        except (web.HTTPException, asyncio.CancelledError):
+        except (web.HTTPException, HttpProblemError, asyncio.CancelledError):
             raise
         except Exception as err:
             request.app.logger.exception(err)

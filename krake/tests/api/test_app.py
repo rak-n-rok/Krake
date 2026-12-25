@@ -395,3 +395,16 @@ async def test_error_logging(aiohttp_client, config, caplog):
 
     for record in caplog.records:
         assert record.levelname == "ERROR"
+
+
+async def test_missing_resource_is_not_logged_as_error(
+    aiohttp_client, config, db, caplog
+):
+    """Return HTTP 404 for a missing resource without an error traceback."""
+    config.authentication.cors_origin = "http://example.com"
+    client = await aiohttp_client(create_app(config=config))
+
+    resp = await client.get("/core/globalmetrics/missing-metric")
+    assert resp.status == 404
+
+    assert not any(record.levelname == "ERROR" for record in caplog.records)
