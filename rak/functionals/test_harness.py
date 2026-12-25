@@ -56,6 +56,7 @@ def cluster(tmp_path):
 def test_registration_recovers_and_waits_for_finalizer(cli, cluster):
     """Retry a stalled registration and wait until deletion removes the finalizer."""
     cli.side_effect = [
+        MISSING,
         result(),
         STALL,
         result(body={"status": {"state": "ONLINE"}}),
@@ -64,7 +65,8 @@ def test_registration_recovers_and_waits_for_finalizer(cli, cluster):
         MISSING,
     ]
     with Environment({10: [cluster]}, ignore_verification=True):
-        assert cli.call_args_list[0].args[0][3] == "register"
+        assert cli.call_args_list[0].args[0][3] == "get"
+        assert cli.call_args_list[1].args[0][3] == "register"
         assert utils.time.now == utils.POLL_INTERVAL
     assert utils.time.now == 51 * utils.POLL_INTERVAL
 
@@ -173,17 +175,52 @@ def test_transient_retry_uses_remaining_transient_budget(cli):
 
 def test_foreign_conflict_never_triggers_cleanup(cli, cluster):
     """Leave an existing cluster untouched when registration fails immediately."""
-    cli.return_value = CONFLICT
-    with pytest.raises(AssertionError, match="RESOURCE_ALREADY_EXISTS"):
+    foreign = {
+        "metadata": {"name": cluster.name, "namespace": cluster.namespace, "labels": {}},
+        "spec": {
+            "metrics": [],
+            "kubeconfig": {
+                "clusters": [
+                    {"name": "other", "cluster": {"server": "https://other.test"}}
+                ]
+            },
+        },
+    }
+    cli.return_value = result(body=foreign)
+    with pytest.raises(AssertionError, match="Conflicting resource"):
         with Environment({10: [cluster], 0: [Mock()]}):
             pytest.fail("unexpected setup success")
     assert cli.call_count == 1
+    assert cli.call_args_list[0].args[0][3] == "get"
     assert not cluster.created
+    assert not cluster.shared
+
+
+def test_existing_cluster_is_reused_without_deletion(cli, cluster):
+    """Adopt a matching registered cluster and leave it in place after the test."""
+    with open(cluster.kubeconfig_path) as stream:
+        config = yaml.safe_load(stream)
+    existing = {
+        "metadata": {
+            "name": cluster.name,
+            "namespace": cluster.namespace,
+            "labels": {},
+        },
+        "spec": {"metrics": [], "kubeconfig": config},
+    }
+    cli.side_effect = [
+        result(body=existing),
+        result(body={"status": {"state": "ONLINE"}}),
+    ]
+    with Environment({10: [cluster]}, ignore_verification=True):
+        assert cluster.shared
+        assert not cluster.created
+    assert [call.args[0][3] for call in cli.call_args_list] == ["get", "get"]
 
 
 @pytest.mark.parametrize("mismatch", [None, "deleted", "labels", "server", "namespace"])
 def test_retry_requires_matching_live_resource(cli, cluster, mismatch):
-    """Adopt a retried registration only when the live cluster matches."""
+    """Reuse a retried registration when the live cluster identity matches."""
     metadata = {"name": cluster.name, "namespace": cluster.namespace, "labels": {}}
     with open(cluster.kubeconfig_path) as stream:
         config = yaml.safe_load(stream)
@@ -196,15 +233,25 @@ def test_retry_requires_matching_live_resource(cli, cluster, mismatch):
     elif mismatch == "namespace":
         metadata["namespace"] = "other"
     existing = {"metadata": metadata, "spec": {"metrics": [], "kubeconfig": config}}
-    cli.side_effect = [STALL, CONFLICT, result(body=existing)]
-    if mismatch:
+    cli.side_effect = [
+        MISSING,
+        STALL,
+        CONFLICT,
+        result(body=existing),
+        result(),
+        result(body=existing),
+    ]
+    if mismatch in ("deleted", "server", "namespace"):
         with pytest.raises(AssertionError):
             cluster.register_resource(ignore_verification=True)
         assert cluster.created
+        assert not cluster.shared
+        assert cli.call_count == 4
     else:
-        cluster.register_resource()
+        cluster.register_resource(ignore_verification=True)
         assert cluster.created
-    assert cli.call_count == 3
+        assert not cluster.shared
+        assert cli.call_count == 4
 
 
 def test_retry_accepts_rewritten_cluster_kubeconfig(cli, cluster):
@@ -224,19 +271,21 @@ def test_retry_accepts_rewritten_cluster_kubeconfig(cli, cluster):
         "metadata": {"name": cluster.name, "namespace": cluster.namespace, "labels": {}},
         "spec": {"metrics": [], "kubeconfig": stored},
     }
-    cli.side_effect = [STALL, CONFLICT, result(body=existing)]
+    cli.side_effect = [MISSING, STALL, CONFLICT, result(body=existing)]
     cluster.register_resource(ignore_verification=True)
     assert cluster.created
+    assert not cluster.shared
 
 
 def test_setup_failure_cleans_only_confirmed_writes(cli, cluster):
     """Delete a registered cluster when later setup fails, then run the handlers."""
     after = Mock()
-    cli.side_effect = [result(), result(body={}), result(), MISSING]
+    cli.side_effect = [MISSING, result(), result(body={}), result(), MISSING]
     with pytest.raises(KeyError):
         with Environment({10: [cluster], 0: [Mock()]}, after_handlers=[after]):
             pytest.fail("unexpected setup success")
     assert [call.args[0][3] for call in cli.call_args_list] == [
+        "get",
         "register",
         "get",
         "delete",
@@ -250,7 +299,13 @@ def test_cleanup_continues_and_preserves_primary_error(cli, cluster, body_fails)
     """Keep cleaning remaining resources and preserve the original test error."""
     app = ApplicationDefinition("test", csar="https://example.test/test.csar")
     after = Mock()
-    cli.side_effect = [result(), result(), RuntimeError("delete failed"), result()]
+    cli.side_effect = [
+        MISSING,
+        result(),
+        result(),
+        RuntimeError("delete failed"),
+        result(),
+    ]
     with pytest.raises(
         RuntimeError, match="test failed" if body_fails else "delete failed"
     ):
@@ -478,3 +533,120 @@ def test_scheduling_score_uses_weights_and_stickiness():
         "cluster", valued, weights, scheduled_to="cluster"
     )
     assert stuck == pytest.approx((0.5 * 2 + 0.1) / (2 + 0.1))
+
+
+def stored_cluster(cluster, labels=None, metrics=None, state="ONLINE"):
+    with open(cluster.kubeconfig_path) as stream:
+        config = yaml.safe_load(stream)
+    return {
+        "metadata": {
+            "name": cluster.name,
+            "namespace": cluster.namespace,
+            "labels": labels or {},
+        },
+        "spec": {"metrics": metrics or [], "kubeconfig": config},
+        "status": {"state": state},
+    }
+
+
+def test_adopted_cluster_updates_labels_when_they_differ(cli, cluster):
+    """Write labels only when the stored cluster does not already have them."""
+    cluster.labels = {"location": "DE"}
+    cli.side_effect = [result(body=stored_cluster(cluster)), result()]
+    cluster.register_resource(ignore_verification=True)
+    assert [call.args[0][3] for call in cli.call_args_list] == ["get", "update"]
+    assert cluster.shared
+    assert not cluster.created
+
+
+def test_reset_skips_a_clean_shared_cluster(cli, cluster):
+    """Leave a shared cluster unchanged when labels, metrics and state already match."""
+    cli.side_effect = [result(body=[]), result(body=stored_cluster(cluster))]
+    cluster.reset_shared_state()
+    assert [call.args[0][2:4] for call in cli.call_args_list] == [
+        ["app", "list"],
+        ["cluster", "get"],
+    ]
+
+
+def test_reset_clears_labels_on_a_dirty_shared_cluster(cli, cluster):
+    """Remove leftover labels from a shared cluster before the next test."""
+    dirty = stored_cluster(cluster, labels={"location": "DE"})
+    cli.side_effect = [
+        result(body=[]),
+        result(body=dirty),
+        result(),
+        result(body=stored_cluster(cluster)),
+        result(body=[]),
+    ]
+    cluster.reset_shared_state()
+    assert [call.args[0][3] for call in cli.call_args_list] == [
+        "list",
+        "get",
+        "update",
+        "get",
+        "list",
+    ]
+
+
+def test_reset_reregisters_when_the_cluster_is_missing(cli, cluster):
+    """Register the shared cluster again when the reset cannot restore it."""
+    cli.side_effect = [
+        result(body=[]),
+        MISSING,
+        result(),
+        MISSING,
+        MISSING,
+        result(),
+        result(body=stored_cluster(cluster)),
+        result(body=stored_cluster(cluster)),
+        result(body=[]),
+    ]
+    cluster.reset_shared_state()
+    assert [call.args[0][3] for call in cli.call_args_list] == [
+        "list",
+        "get",
+        "delete",
+        "get",
+        "get",
+        "register",
+        "get",
+        "get",
+        "list",
+    ]
+
+
+def test_reset_waits_until_leftover_applications_are_gone(cli, cluster):
+    """Keep a leftover application from reaching the next test on the same cluster."""
+    leftover = [
+        {
+            "metadata": {"name": "echo"},
+            "status": {"running_on": {"name": cluster.name}},
+        }
+    ]
+    cli.side_effect = [
+        result(body=leftover),
+        result(body=[]),
+        result(body=stored_cluster(cluster)),
+    ]
+    cluster.reset_shared_state()
+    assert utils.time.now == utils.POLL_INTERVAL
+    assert [call.args[0][2:4] for call in cli.call_args_list] == [
+        ["app", "list"],
+        ["app", "list"],
+        ["cluster", "get"],
+    ]
+
+
+def test_reset_fails_when_an_application_stays_on_the_cluster(cli, cluster):
+    """Stop the next test when an application remains bound to the cluster."""
+    leftover = [
+        {
+            "metadata": {"name": "echo"},
+            "status": {"scheduled_to": {"name": cluster.name}},
+        }
+    ]
+    cli.return_value = result(body=leftover)
+    with pytest.raises(AssertionError, match="still has applications"):
+        cluster.reset_shared_state()
+    assert utils.time.now == utils.DEFAULT_DELETION_DELAY

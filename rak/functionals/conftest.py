@@ -98,6 +98,47 @@ def k8s_clusters(request):
     return request.config.getoption("--k8sclusters", skip=True)
 
 
+@pytest.fixture(scope="module")
+def shared_k8s_clusters(request):
+    """Register the configured Kubernetes clusters once for this test module."""
+    names = request.config.getoption("--k8sclusters")
+    if not names:
+        yield None
+        return
+
+    from functionals.environment import get_default_kubeconfig_path
+    from functionals.resource_definitions import ClusterDefinition
+
+    clusters = [
+        ClusterDefinition(
+            name=name,
+            kubeconfig_path=get_default_kubeconfig_path(name),
+            register=True,
+        )
+        for name in names
+    ]
+    for cluster in clusters:
+        cluster.register_resource()
+        cluster.check_registered()
+    yield clusters
+    for cluster in clusters:
+        cluster.delete_resource()
+        cluster.check_deleted()
+
+
+@pytest.fixture(autouse=True)
+def reset_shared_k8s_clusters(shared_k8s_clusters):
+    """Keep shared clusters clean before and after each cluster test."""
+    if shared_k8s_clusters:
+        for cluster in shared_k8s_clusters:
+            cluster.reset_shared_state()
+    yield
+    if not shared_k8s_clusters:
+        return
+    for cluster in shared_k8s_clusters:
+        cluster.reset_shared_state()
+
+
 @pytest.fixture
 def krake_container(request):
     return request.config.getoption("--krake_container", skip=True)

@@ -15,6 +15,7 @@ from functionals.utils import (
     check_resource_deleted,
     allow_404,
     is_resource_already_exists,
+    _is_not_found,
     DEFAULT_NAMESPACE,
     DEFAULT_WAIT_DELAY,
     DEFAULT_DELETION_DELAY,
@@ -898,6 +899,7 @@ class ClusterDefinition(ResourceDefinition):
         self.backoff_delay = backoff_delay
         self.backoff_limit = backoff_limit
         self.register = register
+        self.shared = False
         self._update_behavior = {
             "--remove-existing-labels",
             "--remove-existing-metrics",
@@ -1009,9 +1011,201 @@ class ClusterDefinition(ResourceDefinition):
         """
 
     def register_resource(self, wait=False, ignore_verification=False):
-        """Register the resource."""
+        """Register the cluster or reuse an already registered matching cluster.
+
+        A newly registered cluster is owned by the caller and deleted later.
+        A matching cluster that already exists is adopted for the current test
+        and left registered afterwards.
+        """
         error_message = f"The {self.kind} {self.name} could not be registered."
-        self._create_or_adopt(self.register_command(wait), error_message, ignore_verification)
+        self.created = False
+        self.shared = False
+        existing = self._read_existing()
+        if existing is not None:
+            self._adopt_existing(existing, ignore_verification, error_message)
+            return
+
+        response = run(self.register_command(wait), timeout=TRANSIENT_TIMEOUT)
+        if response.returncode == 0:
+            self.created = True
+            self._set_default_values()
+            if not ignore_verification:
+                self._verify_resource()
+            return
+        if not response.transient_retries or not is_resource_already_exists(response):
+            raise AssertionError(f"{error_message} ({response.summary})")
+
+        existing = self._read_existing()
+        # Own the resource after a transient retry so cleanup can remove it.
+        self.created = True
+        if existing is None or not self._can_share(existing):
+            raise AssertionError(
+                f"{error_message} Conflicting resource after retry."
+                if existing is not None
+                else f"{error_message} ({response.summary})"
+            )
+        self._set_default_values()
+        if not ignore_verification:
+            self._verify_resource(existing)
+        logger.warning(
+            "Confirmed %s %s after a transient write failure", self.kind, self.name
+        )
+
+    def _adopt_existing(self, existing, ignore_verification, error_message):
+        """Reuse a stored cluster when its identity matches this definition."""
+        if not self._can_share(existing):
+            raise AssertionError(
+                f"{error_message} Conflicting resource after registration."
+            )
+        self.shared = True
+        self._set_default_values()
+        self._apply_shared_registration(existing)
+        if not ignore_verification:
+            self._verify_resource()
+
+    def _read_existing(self):
+        """Return the stored cluster or None when it is absent."""
+        response = run(self.get_command(), retry=0, timeout=0)
+        if response.returncode == 0:
+            return response.json
+        if _is_not_found(response):
+            return None
+        raise AssertionError(
+            f"The {self.kind} {self.name} could not be read. ({response.summary})"
+        )
+
+    def _can_share(self, existing):
+        """Return whether an existing cluster matches this registration."""
+        metadata = existing["metadata"]
+        return (
+            metadata["name"] == self.name
+            and metadata.get("namespace") == self.namespace
+            and metadata.get("deleted") is None
+            and self._matches_definition(existing["spec"])
+        )
+
+    def _apply_shared_registration(self, existing):
+        """Align kubeconfig, labels and metrics of a reused cluster."""
+        self._restore_kubeconfig_if_needed(existing)
+        if self._stored_labels_and_metrics_match(existing):
+            return
+        self._replace_labels_and_metrics(self.labels, self.metrics)
+
+    def _stored_labels_and_metrics_match(self, existing):
+        """Return whether the stored labels and metrics already match."""
+        labels = existing.get("metadata", {}).get("labels") or {}
+        metrics = existing.get("spec", {}).get("metrics") or []
+        labels_match = self.attribute_is_equal("labels", self.labels or {}, labels)
+        metrics_match = self.attribute_is_equal(
+            "metrics", self.metrics or [], metrics
+        )
+        return labels_match and metrics_match
+
+    def _restore_kubeconfig_if_needed(self, current=None):
+        """Write the definition kubeconfig when the stored API server differs."""
+        if current is None:
+            current = self.get_resource()
+        if self._matches_definition(current["spec"]):
+            return
+        error_message = f"The cluster {self.name} kubeconfig could not be restored."
+        run(
+            (
+                f"krakectl kube cluster update {self.name} -k {self.kubeconfig_path}"
+            ).split(),
+            condition=check_return_code(error_message),
+        )
+
+    def _replace_labels_and_metrics(self, labels, metrics):
+        """Replace the stored labels and metrics with the given values."""
+        command = f"krakectl kube cluster update {self.name}".split()
+        command += ["--remove-existing-labels", "--remove-existing-metrics"]
+        command += self._get_label_options(labels or {})
+        command += self._get_metrics_options(metrics or [])
+        error_message = (
+            f"The cluster {self.name} labels or metrics could not be updated."
+        )
+        run(command, condition=check_return_code(error_message))
+        self.labels = labels or {}
+        self._set_metrics(metrics or [])
+
+    def reset_shared_state(self):
+        """Restore a reused cluster to an unlabeled cluster without metrics.
+
+        A cluster that is already clean stays unchanged. If the reset fails,
+        the cluster is registered again. Applications bound to the cluster
+        must be gone before the next test starts.
+        """
+        self._wait_until_no_applications()
+        try:
+            current = self._read_existing()
+            if current is not None and self._is_clean_shared_state(current):
+                return
+            if current is None:
+                raise AssertionError(f"The cluster {self.name} is not registered.")
+            self._restore_kubeconfig_if_needed(current)
+            labels = current.get("metadata", {}).get("labels") or {}
+            metrics = current.get("spec", {}).get("metrics") or []
+            if labels or metrics:
+                self._replace_labels_and_metrics({}, [])
+            self.check_registered()
+        except Exception as err:
+            logger.warning("Reset of cluster %s failed: %s", self.name, err)
+            self._reregister()
+        self._wait_until_no_applications()
+
+    def _is_clean_shared_state(self, current):
+        """Return whether the cluster already has the shared baseline state."""
+        labels = current.get("metadata", {}).get("labels") or {}
+        metrics = current.get("spec", {}).get("metrics") or []
+        state = (current.get("status") or {}).get("state")
+        return (
+            self._matches_definition(current["spec"])
+            and not labels
+            and not metrics
+            and state == "ONLINE"
+        )
+
+    def _application_names_on_cluster(self, items):
+        """Return names of listed applications that still refer to this cluster."""
+        if isinstance(items, dict):
+            items = items.get("items", [])
+        names = []
+        for app in items or []:
+            status = app.get("status") or {}
+            for key in ("running_on", "scheduled_to"):
+                ref = status.get(key) or {}
+                if ref.get("name") == self.name:
+                    names.append(app["metadata"]["name"])
+                    break
+        return names
+
+    def _wait_until_no_applications(self):
+        """Wait until no application is bound to this cluster."""
+        error_message = f"Cluster {self.name} still has applications."
+
+        def no_leftovers(response):
+            check_return_code(
+                f"The applications on cluster {self.name} could not be listed."
+            )(response)
+            leftovers = self._application_names_on_cluster(response.json)
+            assert not leftovers, (
+                f"{error_message} {', '.join(leftovers)}"
+            )
+
+        run(
+            "krakectl kube app list -a -o json".split(),
+            condition=no_leftovers,
+            interval=POLL_INTERVAL,
+            timeout=DEFAULT_DELETION_DELAY,
+        )
+
+    def _reregister(self):
+        """Delete and register the cluster again after a failed reset."""
+        self.delete_resource()
+        self.check_deleted()
+        self.shared = False
+        self.register_resource()
+        self.check_registered()
 
     def check_registered(self, delay=DEFAULT_WAIT_DELAY, expected_state=None):
         """Run the command for checking if the resource has been registered.
