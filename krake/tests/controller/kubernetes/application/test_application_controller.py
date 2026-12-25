@@ -3280,6 +3280,55 @@ async def test_resource_delta_field_in_last_applied_manifest(loop):
     assert app.status.last_observed_manifest[2] in deleted  # Secret
 
 
+async def test_resource_delta_logs_omit_manifests(loop, caplog):
+    """Keep resource comparison logs free of full Kubernetes manifests."""
+    app, _, _ = await prepare_resource_delta_test()
+    app.status.last_applied_manifest[1]["spec"]["type"] = "LoadBalancer"
+    service = app.status.last_applied_manifest[1]
+
+    caplog.set_level(logging.DEBUG)
+    new, deleted, modified = ResourceDelta.calculate(app)
+
+    assert len(new) == 0
+    assert len(deleted) == 0
+    assert len(modified) == 1
+    messages = [record.getMessage() for record in caplog.records]
+    joined = " ".join(messages)
+    assert "CALC" not in joined
+    assert str(service) not in joined
+    assert "clusterIP" not in joined
+    assert any(
+        service["kind"] in message and service["metadata"]["name"] in message
+        for message in messages
+    )
+
+
+async def test_resource_delta_logs_omit_secret_values(caplog):
+    """Name the changed Secret field without logging its values."""
+
+    def secret(value):
+        return {
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": "credentials", "namespace": "default"},
+            "data": {"password": value},
+        }
+
+    app = ApplicationFactory(
+        status__last_applied_manifest=[secret("ZGVzaXJlZA==")],
+        status__last_observed_manifest=[secret("b2JzZXJ2ZWQ=")],
+        status__mangled_observer_schema=[secret(None)],
+    )
+
+    caplog.set_level(logging.DEBUG)
+    assert len(ResourceDelta.calculate(app).modified) == 1
+
+    assert "Secret credentials" in caplog.text
+    assert "password" in caplog.text
+    assert "ZGVzaXJlZA==" not in caplog.text
+    assert "b2JzZXJ2ZWQ=" not in caplog.text
+
+
 async def test_resource_delta_field_in_last_observerd_manifest(loop):
     """Test if the controller correctly calculates the delta between
     ``last_applied_manifest`` and ``last_observed_manifest``,
