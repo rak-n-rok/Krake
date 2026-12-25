@@ -372,7 +372,8 @@ e2e-test-apps:
   stage: e2e
   image: registry.gitlab.com/alasca.cloud/krake/krake/ansible_image:latest
   artifacts:
-    when: on_failure
+    when: always
+    expire_in: 14 days
     paths:
       - ansible/E2E_logs/krake_logs.tar.gz
   cache: []
