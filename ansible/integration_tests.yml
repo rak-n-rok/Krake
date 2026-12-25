@@ -109,6 +109,7 @@
     git_dir: /home/krake/git/krake
     venv_dir: /home/krake/venv
     test_dir: rak/functionals
+    e2e_pytest_flags: "-v --durations=0"
     os_auth_url: "{{ lookup('env', 'OS_AUTH_URL') }}"
     os_project_name: "{{ lookup('env', 'OS_PROJECT_NAME') }}"
     os_username: "{{ lookup('env', 'OS_USERNAME') }}"
@@ -162,19 +163,50 @@
             - krake_with_clusters
 
         - name: Run integration tests for the core resources
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_core.py"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_core
+                - krake_im
+          vars:
+            e2e_pytest_name: Run integration tests for the core resources
+            e2e_pytest_args: "{{ git_dir }}/{{ test_dir }}/integration/test_core.py"
           tags:
             - test_core
             - krake_im
 
         - name: Run integration tests for the infrastructure resources
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_infrastructure_resources.py"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_infrastructure_resources
+                - krake_im
+          vars:
+            e2e_pytest_name: Run integration tests for the infrastructure resources
+            e2e_pytest_args: "{{ git_dir }}/{{ test_dir }}/integration/test_infrastructure_resources.py"
           tags:
             - test_infrastructure_resources
             - krake_im
 
         - name: Run integration tests for the CRUD operations of actual k8s cluster
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_kubernetes_cluster.py --im_container {{ im_host }} --im_container_port {{ im_port }} --os_auth_url {{ os_auth_url }} --os_project_name {{ os_project_name }} --os_username {{ os_username }} --os_password {{ os_password }}"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_kubernetes_cluster
+                - krake_im
+          vars:
+            e2e_pytest_name: Run integration tests for the CRUD operations of actual k8s cluster
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_kubernetes_cluster.py
+              --im_container {{ im_host }}
+              --im_container_port {{ im_port }}
+              --os_auth_url {{ os_auth_url }}
+              --os_project_name {{ os_project_name }}
+              --os_username {{ os_username }}
+              --os_password {{ os_password }}
           tags:
             - test_kubernetes_cluster
             - krake_im
@@ -221,52 +253,133 @@
         #    tasks_from: debug_krake_resources
 
         - name: Check integration test helpers
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/test_harness.py"
-          changed_when: false
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_harness
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Check integration test helpers
+            e2e_pytest_args: "{{ git_dir }}/{{ test_dir }}/test_harness.py"
+            e2e_pytest_changed: false
           tags:
             - test_harness
             - krake_with_clusters
 
         - name: Run integration tests for the scheduling algorithm
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_scheduling.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_scheduling
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Run integration tests for the scheduling algorithm
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_scheduling.py
+              --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}
           tags:
             - test_scheduling
             - krake_with_clusters
 
         - name: Run integration tests for the migration of kubernetes applications
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_kubernetes_migration.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_kubernetes_migration
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Run integration tests for the migration of kubernetes applications
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_kubernetes_migration.py
+              --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}
           tags:
             - test_kubernetes_migration
             - krake_with_clusters
 
         - name: Run integration tests for the Krake k8s resources update
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_update.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_update
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Run integration tests for the Krake k8s resources update
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_update.py
+              --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}
           tags:
             - test_update
             - krake_with_clusters
 
         - name: Run integration tests for the Kubernetes Observer
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_kubernetes_observer.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_kubernetes_observer
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Run integration tests for the Kubernetes Observer
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_kubernetes_observer.py
+              --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}
           tags:
             - test_kubernetes_observer
             - krake_with_clusters
 
         - name: Run integration tests for the hooks
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_hooks.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_hooks
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Run integration tests for the hooks
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_hooks.py
+              --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}
           tags:
             - test_hooks
             - krake_with_clusters
 
         - name: Run integration tests for krake scripts
-          command: "python3 -m pytest {{ git_dir }}/{{test_dir}}/integration/test_scripts.py --krake_container {{ api_host }} --etcd_container {{ etcd_host }} --etcd_container_port {{ etcd_port }}"
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_scripts
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Run integration tests for krake scripts
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_scripts.py
+              --krake_container {{ api_host }}
+              --etcd_container {{ etcd_host }}
+              --etcd_container_port {{ etcd_port }}
           tags:
             - test_scripts
             - krake_with_clusters
 
         - name: Run application example tests for krake
-          command: "python3 -m pytest -s {{ git_dir }}/{{test_dir}}/integration/test_example_applications.py --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}"
-          environment:
-            PYTEST_TIMEOUT: 2400
+          ansible.builtin.include_tasks:
+            file: tasks/run_e2e_pytest.yml
+            apply:
+              tags:
+                - test_example_applications
+                - krake_with_clusters
+          vars:
+            e2e_pytest_name: Run application example tests for krake
+            e2e_pytest_extra_flags: "-s"
+            e2e_pytest_args: >-
+              {{ git_dir }}/{{ test_dir }}/integration/test_example_applications.py
+              --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}
+            e2e_pytest_environment:
+              PYTEST_TIMEOUT: 2400
           tags:
             - test_example_applications
             - krake_with_clusters

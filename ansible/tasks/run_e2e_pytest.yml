@@ -1,0 +1,14 @@
+---
+- name: "{{ e2e_pytest_name }}"
+  command: >-
+    python3 -m pytest
+    {{ e2e_pytest_extra_flags | default('') }}
+    {{ e2e_pytest_flags }}
+    {{ e2e_pytest_args }}
+  register: e2e_pytest_run
+  changed_when: "{{ e2e_pytest_changed | default(true) | bool }}"
+  environment: "{{ e2e_pytest_environment | default({}) }}"
+
+- name: "Show {{ e2e_pytest_name }} output"
+  debug:
+    msg: "{{ e2e_pytest_run.stdout_lines }}"
