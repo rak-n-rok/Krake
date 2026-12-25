@@ -486,7 +486,6 @@ def test_scheduler_cluster_metric_constraints(
         )
 
 
-@pytest.mark.skip(reason="Test doesn't work right now")
 def test_one_unreachable_metrics_provider(k8s_clusters):
     """Basic end-to-end testing of unreachable metrics provider
 
@@ -521,8 +520,7 @@ def test_one_unreachable_metrics_provider(k8s_clusters):
     # and the reachable metrics will be given to the last cluster.
     expected_cluster = clusters[-1]
 
-    # 1. Create one application, one cluster without metrics, and one with
-    #     the metric `heat_demand_zone_unreachable`.
+    # 1. Create one application and two clusters with Prometheus metrics.
     metric_weights = {
         clusters[i]: [WeightedMetric(prometheus_metrics[i].metric, 1)]
         for i in range(num_clusters)
@@ -539,7 +537,7 @@ def test_one_unreachable_metrics_provider(k8s_clusters):
         expected_cluster_res = env.get_resource_definition(
             ResourceKind.CLUSTER, expected_cluster
         )
-        assert expected_cluster_res.get_state() == "ONLINE"
+        expected_cluster_res.check_registered()
         assert expected_cluster_res.get_metrics_reasons() == {}
 
         # 4. Ensure that the status of the cluster with failing metrics was updated to
@@ -549,8 +547,7 @@ def test_one_unreachable_metrics_provider(k8s_clusters):
         other_cluster_res = env.get_resource_definition(
             ResourceKind.CLUSTER, other_cluster_name
         )
-
-        assert other_cluster_res.get_state() == "FAILING_METRICS"
+        other_cluster_res.check_registered(expected_state="FAILING_METRICS")
         metrics_reasons = other_cluster_res.get_metrics_reasons()
         assert (
             metrics_reasons[unreachable_prometheus_metric.metric.name]["code"]
