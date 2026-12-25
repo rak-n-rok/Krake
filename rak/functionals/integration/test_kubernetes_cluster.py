@@ -1,7 +1,6 @@
 """This module defines E2E integration tests for the CRUD operations of actual
 Kubernetes clusters using the Krake Infrastructure Controller.
 """
-import time
 
 from yarl import URL
 
@@ -10,6 +9,7 @@ from functionals.utils import (
     check_return_code,
     check_cluster_created_and_up,
     check_resource_deleted,
+    DEFAULT_WAIT_DELAY,
 )
 from rak.functionals.environment import TOSCA_PATH
 
@@ -102,7 +102,17 @@ def test_cluster_crud(
         f"krakectl kube cluster update -f {cluster_manifest_update_path} {cluster_name}",
         condition=check_return_code(error_message),
     )
-    time.sleep(10)  # Wait for Cluster state transition from `ONLINE` to `RECONCILING`
+    error_message = f"The Cluster {cluster_name} did not leave ONLINE after the update."
+
+    def cluster_left_online(response):
+        observed_state = response.json["status"]["state"]
+        assert observed_state != "ONLINE", error_message
+
+    run(
+        f"krakectl kube cluster get {cluster_name} -o json",
+        timeout=DEFAULT_WAIT_DELAY,
+        condition=cluster_left_online,
+    )
     # 7. Wait for the actual Kubernetes cluster to be updated and healthy
     # In a normal conditions the actual Kubernetes cluster reconciliation
     # described by `cluster_manifest_update_path` TOSCA takes approximately 5min.

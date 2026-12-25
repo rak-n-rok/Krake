@@ -14,14 +14,15 @@ Application is present. The general workflow is as follows:
    cluster or the API, to test the behavior of the KubernetesObserver.
  * A request is sent to delete the Application, then the Cluster.
 """
+
 import json
 import random
 import tempfile
-import time
 import pytest
 
 from functionals.utils import (
     run,
+    hold_condition,
     check_resource_deleted,
     DEFAULT_WAIT_DELAY,
     check_return_code,
@@ -306,7 +307,21 @@ def test_kubernetes_observer_additional_resource(k8s_clusters):
                 run(f"{kubectl_cmd(kubeconfig_path)} create -f {file.name}")
 
             # 3. Check that the Observer did not perform anything
-            time.sleep(10)
+            def unbound_deployment_untouched(response):
+                deployments = response.json["items"]
+                deployment_names = {i["metadata"]["name"] for i in deployments}
+                assert deployment_names == {"echo-demo", "nginx-deployment"}
+                echo = next(
+                    item
+                    for item in deployments
+                    if item["metadata"]["name"] == "echo-demo"
+                )
+                assert echo["spec"] == deployment_before["spec"]
+
+            hold_condition(
+                f"{kubectl_cmd(kubeconfig_path)} get deployment -o json",
+                unbound_deployment_untouched,
+            )
 
             # Verify the created deployments: compare the name (and numbers) of expected
             # deployments to actual ones.
@@ -396,14 +411,13 @@ def test_kubernetes_observer_update_on_api(k8s_clusters):
         )
 
         # 3. Check again that the resource has then NOT been updated by the Observer.
-        time.sleep(10)
         expected_image = "registry.k8s.io/echoserver:1.9"
         error_message = (
             "The observer should not update the Application back to its previous state."
         )
-        run(
+        hold_condition(
             f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
-            condition=check_spec_container_image(expected_image, error_message),
+            check_spec_container_image(expected_image, error_message),
         )
 
 
@@ -434,11 +448,15 @@ def test_kubernetes_observer_delete_on_api(k8s_clusters):
 
         # 2. Check that resource has NOT been put back up on the cluster by the
         # observer's doing
-        time.sleep(10)
         error_message = "The Observer brought the deleted deployment back up."
         run(
             f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
+            timeout=DEFAULT_WAIT_DELAY,
             condition=check_resource_deleted(error_message),
+        )
+        hold_condition(
+            f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
+            check_resource_deleted(error_message),
         )
 
         # 3. Create the resource again but with other specs
@@ -448,7 +466,6 @@ def test_kubernetes_observer_delete_on_api(k8s_clusters):
 
         # 4. Check that the resource has not been reverted to its previous state due to
         # the observer.
-        time.sleep(10)
         expected_image = "registry.k8s.io/echoserver:1.9"
         error_message = (
             "The kubernetes observer should not update the Application back to its "
@@ -456,7 +473,12 @@ def test_kubernetes_observer_delete_on_api(k8s_clusters):
         )
         run(
             f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
+            timeout=DEFAULT_WAIT_DELAY,
             condition=check_spec_container_image(expected_image, error_message),
+        )
+        hold_condition(
+            f"{kubectl_cmd(kubeconfig_path)} get deployment echo-demo -o json",
+            check_spec_container_image(expected_image, error_message),
         )
 
 

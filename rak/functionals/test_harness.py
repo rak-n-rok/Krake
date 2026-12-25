@@ -120,6 +120,26 @@ def test_single_observation_does_not_retry_failed_condition(cli, options):
     assert utils.time.now == 0
 
 
+def test_hold_condition_observes_for_the_hold_period(cli):
+    """Keep polling a stable observation until the hold period ends."""
+    cli.return_value = result()
+    utils.hold_condition("kubectl get", lambda response: None, hold=10)
+    assert utils.time.now == 10
+    assert cli.call_count == 6
+
+
+def test_hold_condition_fails_when_the_observation_changes(cli):
+    """Stop the hold as soon as the observed condition is no longer true."""
+    cli.side_effect = [result(), result(1)]
+    with pytest.raises(AssertionError, match="changed"):
+        utils.hold_condition(
+            "kubectl get",
+            utils.check_return_code("changed"),
+            hold=10,
+        )
+    assert utils.time.now == utils.POLL_INTERVAL
+
+
 def test_timeout_limits_process_and_sleep(cli):
     """Stop retries at the deadline and keep command arguments out of timeout errors."""
     cli.return_value = result(1)

@@ -13,9 +13,9 @@ Application is present. The general workflow is as follows:
    cluster or the API, to test the behavior of different update mechanisms.
  * A request is sent to delete the Application, then the Cluster.
 """
+
 import random
 import pytest
-import time
 import yaml
 from functionals.utils import (
     run,
@@ -35,6 +35,36 @@ from functionals.environment import (
     create_simple_environment,
 )
 from functionals.resource_definitions import ClusterDefinition, ResourceKind
+
+
+def wait_for_translated_image(app, expected_image):
+    """Wait until the Application is RUNNING with the translated container image.
+
+    Args:
+        app: Application definition whose API resource is observed.
+        expected_image (str): container image of the translated manifest.
+
+    Returns:
+        dict: Application resource after the translated image is present.
+    """
+    error_message = (
+        f"The Application {app.name} did not reach a translated manifest "
+        f"with image {expected_image}."
+    )
+
+    def translated(response):
+        check_app_created_and_up(error_message)(response)
+        manifest = response.json.get("spec", {}).get("manifest") or []
+        assert manifest, error_message
+        image = manifest[0]["spec"]["template"]["spec"]["containers"][0]["image"]
+        assert image == expected_image, error_message
+
+    return run(
+        app.get_command(),
+        condition=translated,
+        interval=POLL_INTERVAL,
+        timeout=DEFAULT_WAIT_DELAY,
+    ).json
 
 
 def test_update_application_manifest(k8s_clusters):
@@ -496,8 +526,7 @@ def test_update_application_tosca(k8s_clusters, tosca_from, file_server):
 
     with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
-        # TODO: Implement better `wait-for the running state` mechanism
-        time.sleep(10)  # Wait for TOSCA translations
+        wait_for_translated_image(app, "registry.k8s.io/echoserver:1.10")
         # 1. Update the Application
         error_message = f"The Application {app.name} could not be updated."
         run(
@@ -507,9 +536,7 @@ def test_update_application_tosca(k8s_clusters, tosca_from, file_server):
         )
 
         # 2. Check that the image version has been changed on the API
-        # TODO: Implement better `wait-for the running state` mechanism
-        time.sleep(10)  # Wait for TOSCA translations
-        app_details = app.get_resource()
+        app_details = wait_for_translated_image(app, "registry.k8s.io/echoserver:1.9")
         deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
@@ -601,8 +628,7 @@ def test_update_application_csar(k8s_clusters, archive_files, file_server):
 
     with Environment(environment) as env:
         app = env.resources[ResourceKind.APPLICATION][0]
-        # TODO: Implement better `wait-for the running state` mechanism
-        time.sleep(10)  # Wait for CSAR translations
+        wait_for_translated_image(app, "registry.k8s.io/echoserver:1.10")
         # 1. Update the Application
         error_message = f"The Application {app.name} could not be updated."
         run(
@@ -611,9 +637,7 @@ def test_update_application_csar(k8s_clusters, archive_files, file_server):
         )
 
         # 2. Check that the image version has been changed on the API
-        # TODO: Implement better `wait-for the running state` mechanism
-        time.sleep(10)  # Wait for CSAR translations
-        app_details = app.get_resource()
+        app_details = wait_for_translated_image(app, "registry.k8s.io/echoserver:1.9")
         deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
@@ -714,9 +738,7 @@ def test_update_manifest_application_by_tosca(k8s_clusters, tosca_from, file_ser
         )
 
         # 2. Check that the image version has been changed on the API
-        # TODO: Implement better `wait-for the running state` mechanism
-        time.sleep(10)  # Wait for TOSCA translations
-        app_details = app.get_resource()
+        app_details = wait_for_translated_image(app, "registry.k8s.io/echoserver:1.9")
         deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]
@@ -811,9 +833,7 @@ def test_update_manifest_application_by_csar(k8s_clusters, archive_files, file_s
         )
 
         # 2. Check that the image version has been changed on the API
-        # TODO: Implement better `wait-for the running state` mechanism
-        time.sleep(10)  # Wait for CSAR translations
-        app_details = app.get_resource()
+        app_details = wait_for_translated_image(app, "registry.k8s.io/echoserver:1.9")
         deployment_name = app_details["spec"]["manifest"][0]["metadata"]["name"]
         manifest_spec = app_details["spec"]["manifest"][0]["spec"]["template"]["spec"]
         container_image = manifest_spec["containers"][0]["image"]

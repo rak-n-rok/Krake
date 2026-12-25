@@ -968,8 +968,8 @@ def test_kubernetes_metrics_migration_at_update(k8s_clusters):
         snapshot = app.check_running_on(second_cluster, within=RESCHEDULING_INTERVAL + MIGRATION_FINISH_DELAY)
         first_scheduled = _application_scheduled_at(snapshot)
 
-        # 7. Wait some seconds for all resulting updates to be executed.
-        time.sleep(10)
+        # 7. Confirm that the migrated application is running on cluster 2.
+        app.check_running_on(second_cluster, within=0)
 
         # 8. Change the metrics so that score of cluster 1 is higher than the score
         # of cluster 2.
