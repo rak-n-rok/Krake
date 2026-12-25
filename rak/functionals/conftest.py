@@ -117,6 +117,7 @@ def shared_k8s_clusters(request):
         )
         for name in names
     ]
+    ClusterDefinition.shared_instances = {cluster.name: cluster for cluster in clusters}
     for cluster in clusters:
         cluster.register_resource()
         cluster.check_registered()
@@ -124,6 +125,7 @@ def shared_k8s_clusters(request):
     for cluster in clusters:
         cluster.delete_resource()
         cluster.check_deleted()
+    ClusterDefinition.shared_instances = {}
 
 
 @pytest.fixture(autouse=True)

@@ -863,6 +863,9 @@ class ApplicationDefinition(ResourceDefinition):
 class ClusterDefinition(ResourceDefinition):
     """Definition of a cluster resource for the test environment :class:`Environment`.
 
+    ``shared_instances`` holds the clusters registered once for the current
+    test module.
+
     Attributes:
         name (str): name of the cluster
         kubeconfig_path (str, optional): path to the kubeconfig file to use
@@ -874,6 +877,8 @@ class ClusterDefinition(ResourceDefinition):
         register (bool, optional): True if the custer should be registered.
             Defaults to False.
     """
+
+    shared_instances = {}
 
     def __init__(
         self,
@@ -1147,6 +1152,11 @@ class ClusterDefinition(ResourceDefinition):
             metrics = current.get("spec", {}).get("metrics") or []
             if labels or metrics:
                 self._replace_labels_and_metrics({}, [])
+            state = (current.get("status") or {}).get("state")
+            if state != "ONLINE":
+                raise AssertionError(
+                    f"The cluster {self.name} is {state} after the reset."
+                )
             self.check_registered()
         except Exception as err:
             logger.warning("Reset of cluster %s failed: %s", self.name, err)

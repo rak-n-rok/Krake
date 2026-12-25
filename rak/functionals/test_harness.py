@@ -589,6 +589,34 @@ def test_reset_clears_labels_on_a_dirty_shared_cluster(cli, cluster):
     ]
 
 
+def test_reset_reregisters_a_cluster_that_stays_failing_metrics(cli, cluster):
+    """Register the shared cluster again when metrics failure keeps it from ONLINE."""
+    failing = stored_cluster(cluster, state="FAILING_METRICS")
+    cli.side_effect = [
+        result(body=[]),
+        result(body=failing),
+        result(),
+        MISSING,
+        MISSING,
+        result(),
+        result(body=stored_cluster(cluster)),
+        result(body=stored_cluster(cluster)),
+        result(body=[]),
+    ]
+    cluster.reset_shared_state()
+    assert [call.args[0][3] for call in cli.call_args_list] == [
+        "list",
+        "get",
+        "delete",
+        "get",
+        "get",
+        "register",
+        "get",
+        "get",
+        "list",
+    ]
+
+
 def test_reset_reregisters_when_the_cluster_is_missing(cli, cluster):
     """Register the shared cluster again when the reset cannot restore it."""
     cli.side_effect = [

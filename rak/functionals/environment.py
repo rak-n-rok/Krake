@@ -161,6 +161,8 @@ class Environment(object):
         for handler in self.before_handlers:
             handler(self.resources)
 
+        self._release_unused_shared_clusters()
+
         # A successful write needs cleanup even if its verification raises.
         try:
             for _, resource_list in sorted(self.res_to_apply.items(), reverse=True):
@@ -197,6 +199,25 @@ class Environment(object):
             raise
 
         return self
+
+    def _release_unused_shared_clusters(self):
+        """Unregister shared clusters that this environment does not use.
+
+        Nested environments that only create applications leave the shared
+        clusters in place.
+        """
+        used = {
+            resource.name
+            for resource_list in self.res_to_apply.values()
+            for resource in resource_list
+            if getattr(resource, "kind", None) is ResourceKind.CLUSTER
+        }
+        if not used:
+            return
+        for name, cluster in list(ClusterDefinition.shared_instances.items()):
+            if name not in used:
+                cluster.delete_resource()
+                cluster.check_deleted()
 
     def __exit__(self, exc_type, exc, traceback):
         """Clean up confirmed writes and run all handlers without masking a test failure."""
