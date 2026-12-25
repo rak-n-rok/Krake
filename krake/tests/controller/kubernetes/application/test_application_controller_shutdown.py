@@ -26,12 +26,15 @@ from tests.controller.kubernetes import (
 # region Arrangement
 @pytest.fixture
 def controller(
-    loop: AbstractEventLoop, hooks_config: HooksConfiguration
+    loop: AbstractEventLoop,
+    hooks_config: HooksConfiguration,
+    app_shutdown_hook: Application,
 ) -> KubernetesApplicationController:
     cluster = ClusterFactory()
 
     kubernetes_api_mock: KubernetesApi = AsyncMock()
     kubernetes_api_mock.read_application.return_value = app_shutdown_hook
+    kubernetes_api_mock.read_application_async.return_value = app_shutdown_hook
     kubernetes_api_mock.read_cluster.return_value = cluster
     kubernetes_api_mock.update_application_status.return_value = ApplicationFactory(
         status__state=ApplicationState.WAITING_FOR_CLEANING
@@ -179,19 +182,20 @@ async def test_global_timeout_configuration(
     app_shutdown_hook: Application,
     controller: KubernetesApplicationController,
 ):
-    """Ensure shutdown uses the global timeout configuration to wait
-    until the check for success is executed in case no timeout for the
-    app was specified
+    """Wait up to the global shutdown timeout when the application has none.
+
+    The controller polls for the acknowledgement during that period.
     """
-    expected_sleep_duration = 42
+    expected_timeout = 42
 
     app_shutdown_hook.spec.shutdown_grace_time = None
-    controller.hooks.shutdown.timeout = expected_sleep_duration
+    controller.hooks.shutdown.timeout = expected_timeout
 
     with patch.object(KubernetesClient, KubernetesClient.shutdown_async.__name__):
         await controller._shutdown_task_async(app_shutdown_hook)
 
-    asnycio_sleep.assert_called_once_with(expected_sleep_duration)
+    waited = sum(call.args[0] for call in asnycio_sleep.call_args_list)
+    assert waited == expected_timeout
 
 
 @patch.object(KubernetesClient, KubernetesClient.shutdown_async.__name__, AsyncMock())
@@ -201,17 +205,16 @@ async def test_shutdown_with_app_timeout_configuration(
     app_shutdown_hook: Application,
     controller: KubernetesApplicationController,
 ):
-    """Ensure shutdown uses the apps local configuration to wait
-    until the check for success is done
-    """
-    expected_sleep_duration = 42
+    """Wait up to the application shutdown grace time for the acknowledgement."""
+    expected_timeout = 42
 
-    app_shutdown_hook.spec.shutdown_grace_time = expected_sleep_duration
-    controller.hooks.shutdown.timeout = expected_sleep_duration - 10
+    app_shutdown_hook.spec.shutdown_grace_time = expected_timeout
+    controller.hooks.shutdown.timeout = expected_timeout - 10
 
     await controller._shutdown_task_async(app_shutdown_hook)
 
-    asnycio_sleep.assert_called_once_with(expected_sleep_duration)
+    waited = sum(call.args[0] for call in asnycio_sleep.call_args_list)
+    assert waited == expected_timeout
 
 
 @patch.object(asyncio, asyncio.sleep.__name__, AsyncMock())
@@ -281,8 +284,8 @@ async def test_shutdown_success_check_migration(
 ):
     """Treat a stored migrating application as a completed shutdown.
 
-    After the grace period the application remains in the API with state
-    MIGRATING. The failure strategy stays unused.
+    The application remains in the API with state MIGRATING. The failure
+    strategy stays unused.
     """
     controller._handle_shutdown_failure_async = MagicMock()
 
@@ -294,6 +297,33 @@ async def test_shutdown_success_check_migration(
     await controller._shutdown_task_async(app_shutdown_hook)
 
     controller.kubernetes_api.read_application_async.assert_called_once()
+    controller._handle_shutdown_failure_async.assert_not_called()
+
+
+@patch.object(KubernetesClient, KubernetesClient.shutdown_async.__name__, AsyncMock())
+@patch.object(asyncio, asyncio.sleep.__name__)
+async def test_shutdown_returns_when_acknowledgement_arrives(
+    asnycio_sleep: AsyncMock,
+    app_shutdown_hook: Application,
+    controller: KubernetesApplicationController,
+):
+    """Finish the shutdown as soon as the application leaves WAITING_FOR_CLEANING."""
+    controller._handle_shutdown_failure_async = MagicMock()
+    controller.hooks.shutdown.timeout = 42
+    app_shutdown_hook.spec.shutdown_grace_time = 42
+
+    waiting = deepcopy(app_shutdown_hook)
+    waiting.status.state = ApplicationState.WAITING_FOR_CLEANING
+    acknowledged = deepcopy(app_shutdown_hook)
+    acknowledged.metadata.deleted = None
+    acknowledged.status.state = ApplicationState.READY_FOR_ACTION
+    controller.kubernetes_api.read_application_async = AsyncMock(
+        side_effect=[waiting, acknowledged]
+    )
+
+    await controller._shutdown_task_async(app_shutdown_hook)
+
+    asnycio_sleep.assert_called_once_with(1)
     controller._handle_shutdown_failure_async.assert_not_called()
 
 

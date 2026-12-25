@@ -47,6 +47,9 @@ from ..tosca import ToscaParserException
 
 logger = logging.getLogger(__name__)
 
+# Seconds between two shutdown acknowledgement checks.
+SHUTDOWN_POLL_INTERVAL = 1
+
 
 class InvalidStateError(ControllerError):
     """Kubernetes' application is in an invalid state"""
@@ -1006,8 +1009,8 @@ class KubernetesApplicationController(Controller):
             f"state ApplicationState.WAITING_FOR_CLEANING"
         )
 
-    async def _check_shutdown_success_async(self, app: Application) -> bool:
-        """Wait for the shutdown grace period and report whether it succeeded.
+    async def _shutdown_acknowledged_async(self, app: Application) -> bool:
+        """Report whether the application has acknowledged the shutdown request.
 
         A missing application means the deletion finished. A stored
         application without a deletion timestamp succeeds when its state
@@ -1017,14 +1020,8 @@ class KubernetesApplicationController(Controller):
             app (Application): application whose shutdown is being checked.
 
         Returns:
-            bool: True if the shutdown completed, False otherwise.
+            bool: True if the shutdown was acknowledged, False otherwise.
         """
-        await asyncio.sleep(
-            app.spec.shutdown_grace_time
-            if app.spec.shutdown_grace_time is not None
-            else self.hooks.shutdown.timeout
-        )
-
         try:
             stored = await self.kubernetes_api.read_application_async(
                 namespace=app.metadata.namespace,
@@ -1039,6 +1036,34 @@ class KubernetesApplicationController(Controller):
             stored.metadata.deleted is None
             and stored.status.state is not ApplicationState.WAITING_FOR_CLEANING
         )
+
+    async def _check_shutdown_success_async(self, app: Application) -> bool:
+        """Poll for the shutdown acknowledgement until the grace period ends.
+
+        The grace period is the maximum wait. The check returns as soon as
+        the application acknowledges the shutdown.
+
+        Args:
+            app (Application): application whose shutdown is being checked.
+
+        Returns:
+            bool: True if the shutdown completed, False otherwise.
+        """
+        timeout = (
+            app.spec.shutdown_grace_time
+            if app.spec.shutdown_grace_time is not None
+            else self.hooks.shutdown.timeout
+        )
+        elapsed = 0
+        while True:
+            if await self._shutdown_acknowledged_async(app):
+                return True
+            remaining = timeout - elapsed
+            if remaining <= 0:
+                return False
+            delay = min(SHUTDOWN_POLL_INTERVAL, remaining)
+            await asyncio.sleep(delay)
+            elapsed += delay
 
     def _has_shutdown_strategy(
         self, app: Application, strategy: ShutdownHookFailureStrategy
