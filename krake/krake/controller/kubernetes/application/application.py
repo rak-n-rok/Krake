@@ -155,13 +155,13 @@ class ResourceDelta(NamedTuple):
                 # If the key is observed but not in the current dictionary, we
                 # should trigger an update of the resource to get its value from the
                 # Kubernetes API.
-                raise ModifiedResourceException(f"{key} not in current dict {current}")
+                raise ModifiedResourceException(f"{key} not in current resource")
 
             if key not in desired:
                 # If the key is observed but not in the desired dictionary, we
                 # should trigger an update of the resource to get its value from the
                 # Kubernetes API.
-                raise ModifiedResourceException(f"{key} not in desired dict {desired}")
+                raise ModifiedResourceException(f"{key} not in desired resource")
 
             else:
                 if isinstance(value, dict):
@@ -184,8 +184,8 @@ class ResourceDelta(NamedTuple):
 
                     if desired[key] != current[key]:
                         raise ModifiedResourceException(
-                            f"current {key} not matching desired value.",
-                            f" desired: {desired} - current: {current}",
+                            f"{key} differs: desired {desired[key]!r}, "
+                            f"observed {current[key]!r}"
                         )
 
     @classmethod
@@ -230,8 +230,8 @@ class ResourceDelta(NamedTuple):
                 else:
                     if desired[idx] != current[idx]:
                         raise ModifiedResourceException(
-                            f"current index {idx} not matching desired value.",
-                            f"desired: {desired} - current: {current}",
+                            f"index {idx} differs: desired {desired[idx]!r}, "
+                            f"observed {current[idx]!r}"
                         )
 
         # Check current list length against authorized list length
@@ -241,9 +241,7 @@ class ResourceDelta(NamedTuple):
             or current[-1]["observer_schema_list_current_length"]
             > observed[-1]["observer_schema_list_max_length"]
         ):
-            raise ModifiedResourceException(
-                f"Invalid list length for list {current} and {observed}"
-            )
+            raise ModifiedResourceException("Invalid observed list length")
 
     @classmethod
     def calculate(cls, app):
@@ -309,8 +307,14 @@ class ResourceDelta(NamedTuple):
                     cls._calculate_modified_dict(
                         observed_resource, desired_resource, current_resource
                     )
-                except ModifiedResourceException as e:
-                    logger.info("CALC : " + str(e))
+                except ModifiedResourceException as err:
+                    metadata = desired_resource.get("metadata") or {}
+                    logger.debug(
+                        "Observed %s %s differs from the applied manifest: %s",
+                        desired_resource.get("kind"),
+                        metadata.get("name"),
+                        err,
+                    )
                     modified.append(desired_resource)
 
         # Check if there are resources which were previously created (i.e. present in
