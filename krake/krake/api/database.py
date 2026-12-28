@@ -30,6 +30,7 @@ Example:
 """
 
 import json
+from contextlib import suppress
 from typing import NamedTuple
 from enum import Enum, auto
 from aiohttp import ClientResponse
@@ -41,6 +42,7 @@ from etcd3.errors import (
     ErrTimeoutDueToConnectionLost,
     ErrTimeoutDueToLeaderFail,
     ErrUnhealthy,
+    Etcd3StreamError,
     get_client_error,
 )
 from semantic_version import Version
@@ -129,14 +131,44 @@ class EtcdStreamResponse(ModelizedStreamResponse):
     The base implementation decides with an ``isinstance()`` check against the
     private ``aiohttp.client._RequestContextManager`` whether the HTTP request
     still has to be sent.
+
+    Received bytes are buffered for the lifetime of the stream. One network
+    chunk can hold several JSON objects, parts of an object or only the
+    newline between two objects.
     """
+
+    _decoder = json.JSONDecoder()
+
+    def __init__(self, client, method, resp, decode=True):
+        super().__init__(client, method, resp, decode)
+        self._buffer = b""
+
+    async def _next_object(self):
+        """Return the next complete JSON object of the stream."""
+        while True:
+            self._buffer = self._buffer.lstrip()
+            # A ValueError means that the buffered object is still incomplete.
+            with suppress(ValueError):
+                text = self._buffer.decode()
+                data, end = self._decoder.raw_decode(text)
+                self._buffer = text[end:].encode()
+                return data
+
+            chunk = await self.resp.content.readany()
+            if not chunk:
+                if self._buffer:
+                    raise Etcd3StreamError(
+                        "Stream ended within a JSON object", self._buffer, self.resp
+                    )
+                raise StopAsyncIteration
+            self._buffer += chunk
 
     async def __anext__(self):
         if not isinstance(self.resp, ClientResponse):
             self.resp = await self.resp
             await self.client._raise_for_status(self.resp)
 
-        data = json.loads(await self.resp_iter.next())
+        data = await self._next_object()
         error = data.get("error")
         if error:
             raise get_client_error(

@@ -1,14 +1,22 @@
 import json
 from dataclasses import field
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 import factory
 import pytest
+from aiohttp import ClientResponse
 
 from etcd3 import Txn
-from etcd3.errors import ErrTimeout
+from etcd3.errors import ErrTimeout, Etcd3StreamError
 from krake.data import Key
 from krake.data.serializable import Serializable
-from krake.api.database import EventType, Revision, revision, TransactionError
+from krake.api.database import (
+    EtcdStreamResponse,
+    EventType,
+    Revision,
+    revision,
+    TransactionError,
+)
 from krake.test_utils import aenumerate
 
 from tests.factories import fake
@@ -217,6 +225,48 @@ async def test_delete_and_add(db, etcd_client):
     rev = revision(data)
 
     assert rev.version == 1
+
+
+def etcd_stream(chunks):
+    """Return an etcd stream whose HTTP response delivers the given chunks."""
+    resp = Mock(spec=ClientResponse)
+    resp.content.readany = AsyncMock(side_effect=[*chunks, b""])
+    client = Mock()
+    client._modelizeResponseData.side_effect = (
+        lambda method, data, decode: SimpleNamespace(result=data["result"])
+    )
+    return EtcdStreamResponse(client, "watch", resp)
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [b'{"result": 1}\n', b'{"result": 2}\n', b'{"result": 3}\n'],
+        [b'{"result": 1}', b"\n", b'{"result": 2}', b"\n", b'{"result": 3}', b"\n"],
+        [b'{"result": 1}', b'\n{"result": 2}\n', b'{"result": 3}\n'],
+        [b'{"result": 1}\n{"result": 2}\n{"result": 3}\n'],
+        [b'{"result": 1}{"result": 2}{"result": 3}'],
+        [b'{"result": 1}\n{"res', b'ult": 2}\n{"result": 3', b"}\n"],
+    ],
+)
+async def test_etcd_stream_yields_every_event(chunks, loop):
+    """Deliver each watch event once, however the network splits the stream."""
+    assert [event async for event in etcd_stream(chunks)] == [1, 2, 3]
+
+
+async def test_etcd_stream_decodes_split_characters(loop):
+    """Join a multi-byte character that is split between two chunks."""
+    raw = '{"result": "ü"}'.encode()
+    split = raw.index("ü".encode()) + 1
+    assert [e async for e in etcd_stream([raw[:split], raw[split:]])] == ["ü"]
+
+
+async def test_etcd_stream_rejects_truncated_event(loop):
+    """Report a stream that ends in the middle of an event."""
+    stream = etcd_stream([b'{"result": 1}\n{"res'])
+    assert await stream.__anext__() == 1
+    with pytest.raises(Etcd3StreamError):
+        await stream.__anext__()
 
 
 async def test_watching_create(db, loop):
