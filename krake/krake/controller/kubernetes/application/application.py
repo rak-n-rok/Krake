@@ -1442,7 +1442,7 @@ class KubernetesApplicationController(Controller):
 
             for manifest in app.spec.manifest:
                 if manifest["kind"] == "Pod":
-                    namespace = getattr(manifest["metadata"], "namespace", "default")
+                    namespace = manifest["metadata"].get("namespace", "default")
                     writable = self._writable_volume_names(manifest)
                     for container in manifest["spec"]["containers"]:
                         mounts = [

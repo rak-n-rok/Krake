@@ -3593,3 +3593,39 @@ async def test_transfer_file_copies_through_pod_exec(loop):
         write_command,
         ["sha256sum", "/krake/model"],
     ]
+
+
+@pytest.mark.parametrize(
+    "metadata, namespace", [({"namespace": "secondary"}, "secondary"), ({}, "default")]
+)
+async def test_transfer_data_uses_manifest_namespace(metadata, namespace, loop):
+    """Copy volume files in the namespace of the Pod manifest."""
+    pod = {
+        "kind": "Pod",
+        "metadata": {"name": "mnist", **metadata},
+        "spec": {
+            "volumes": [{"name": "data", "emptyDir": {}}],
+            "containers": [{"volumeMounts": [{"name": "data", "mountPath": "/data"}]}],
+        },
+    }
+    controller = KubernetesApplicationController("http://krake.api", worker_count=0)
+    controller.kubernetes_api = mock.Mock(
+        read_cluster=mock.AsyncMock(return_value=ClusterFactory())
+    )
+    controller._wait_for_pod_ready = mock.AsyncMock()
+    controller._pod_exec = mock.Mock(return_value=b"/data/model\n")
+    controller.transfer_file = mock.AsyncMock()
+
+    module = "krake.controller.kubernetes.application.application"
+    with mock.patch(f"{module}.config.load_kube_config"), mock.patch(
+        f"{module}.core_v1_api.CoreV1Api"
+    ):
+        await controller.transfer_data(
+            resource_ref(ClusterFactory()),
+            resource_ref(ClusterFactory()),
+            ApplicationFactory(spec__manifest=[pod]),
+        )
+
+    controller.transfer_file.assert_awaited_once_with(
+        mock.ANY, mock.ANY, "mnist", namespace, "/data/model"
+    )
