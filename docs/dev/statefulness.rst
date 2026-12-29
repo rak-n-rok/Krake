@@ -36,23 +36,42 @@ shutdown process.
 Direct file transfer
 ====================
 
-Krake enables direct data transfer between two clusters, if an application is migrated.
-To migrate data, Krake looks for attached volumes and then tries to migrate every file
-and directory inside this volume to the new cluster. This is done by packing a file
-with `tar` and sending it via a socket connection directly to the application on the new
-cluster, where it is unpacked with `tar` again. If this process fails, it is repeated for
-a configurable number of times. If no transfer is possible, the application isn't
-rescheduled to the new cluster and instead remains on the old cluster.
+Krake can copy volume data between two clusters when an application is migrated.
+The Kubernetes Application Controller looks for writable volumes in the Pod
+manifest: ``emptyDir``, ``persistentVolumeClaim`` and ``hostPath``. ConfigMaps,
+Secrets and projected volumes are created again from the manifest on the target
+cluster.
+
+The controller waits until the source and target Pods are Ready. It then lists
+every file on each writable mount and copies the files through the Kubernetes
+exec API. The data flows from the source Pod to the controller and from the
+controller to the target Pod. After each file, Krake compares the SHA-256
+checksums of the source and target copies. A failed copy is retried for a
+configurable number of times. If the transfer still fails, the application
+stays on the old cluster.
+
+The controller keeps each file in memory while it copies that file. This path
+is intended for small volume contents. Large datasets belong on external
+storage, as described below.
+
 The following figure demonstrates this principle.
 
 .. figure:: /img/statefulness_direct.png
 
+    Volume data is copied through the Kubernetes Application Controller
+
 External storage
 ================
 
-Krake also has the possibility to use external storage solutions like buckets
-(e.g. S3, RustFS) or other network accessible options.
-This requires a user to also provide and have access to an external storage solution.
+Applications with large or long-lived data can keep that data on external
+storage such as an S3-compatible bucket (for example RustFS). The shutdown hook
+gives the application a chance to write its state to that storage before the
+Pod stops. After the migration, the application on the new cluster reads the
+same storage again.
+
+This requires a storage service that both clusters can reach. Krake does not
+copy the bucket contents. The storage acts as a shared backend and the
+application remains responsible for saving and loading its data.
 
 The following figure demonstrates this principle.
 

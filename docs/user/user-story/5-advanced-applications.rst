@@ -14,14 +14,22 @@ This type of application could best be described with a database filled with inf
 on a dataset. Both applications contain data that specifies their current state.
 
 For an application like Krake, it is important to transfer the state of an application to the current location of this
-application, e.g. during a migration. This must be done by Krake, because the applications are deployed via images,
-which only start in their initial state. Providing the correct data should put these migrated or restarted applications
-in their previous state.
+application, e.g. during a migration. Applications are deployed via images, which start in their initial state.
+Providing the correct data should put these migrated or restarted applications in their previous state.
+
+Krake can copy small volume contents between clusters during a migration. The
+controller reads each file from the source Pod and writes it to the target Pod.
+Large datasets should live on external storage such as an S3-compatible bucket.
+The application then saves its state there during shutdown and loads it again
+on the new cluster. See :ref:`dev/statefulness:Statefulness` for both variants.
 
 Creating a stateful application
 ===============================
 
 Creating a stateful application in Krake is easily done. The only requirement is, that migrations are enabled for the application (which is the default setting) and that the application has a PersistentVolumeClaim, where the data its holding will be saved.
+The example volume is small. Krake copies those files through the controller.
+For larger data, store the state on external storage and use a shutdown hook so
+the application can write that state before the Pod stops.
 In order to test a migration, it is also necessary to provide two clusters.
 
 A possible example file can be found under `templates/applications/k8s/pvc-pod.yaml`. If this file should be deployed, it is also important to
@@ -57,8 +65,8 @@ In this case, a migration will be triggered by changing the metrics weights.
     |           | green_energy_ratio_1: 0.9 |
     +-----------+---------------------------+
 
-After this step, the scheduler should schedule the application to the second cluster. The application should be migrated
-with all its files depending on the available network speed and the file size. You can approve this by checking the current
+After this step, the scheduler should schedule the application to the second cluster. Krake copies the files from the
+mounted volume to the new cluster. You can approve this by checking the current
 location of the application
 
 .. prompt:: bash $ auto
