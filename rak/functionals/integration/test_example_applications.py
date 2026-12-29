@@ -175,7 +175,7 @@ def test_mnist_application(k8s_clusters):
 
         # The complete hook removes the workload. The persisted model must
         # remain available after the pod has gone.
-        app_def.check_deleted(delay=420)
+        app_def.check_deleted(delay=840)
         s3_client = Minio(
             "localhost:9000",
             access_key="rustfs-user",

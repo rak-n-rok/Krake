@@ -159,7 +159,7 @@ def evaluate_model(trainX, trainY, testX, testY, filepath, trained_epochs):
     # define model
     model = define_model()
     # fit model
-    EPOCHS = 5
+    EPOCHS = 10
     print(filepath)
     if os.path.isfile('checkpoint/saved_model.pb'):
 

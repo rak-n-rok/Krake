@@ -58,6 +58,27 @@ cache:
 # should only check and automatically adjust new commits after getting pushed.
 # Existing code on the master branch MUST not be altered by a scheduled pipeline.
 
+# Rebuild the MNIST E2E image when its training code changes. The example
+# application pulls the mutable :ci tag, so the new image must be in the
+# registry before e2e-test-apps starts.
+build-mnist-e2e-image:
+  stage: pre
+  image:
+    name: gcr.io/kaniko-project/executor:v1.14.0-debug
+    entrypoint: [""]
+  only:
+    refs:
+      - master
+      - merge_requests
+    changes:
+      - templates/mnist/docker/**/*
+  script:
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$(echo -n ${CI_REGISTRY_USER}:${CI_REGISTRY_PASSWORD} | base64)\"}}}" > /kaniko/.docker/config.json
+    - /kaniko/executor
+      --context "${CI_PROJECT_DIR}/templates/mnist/docker"
+      --dockerfile "${CI_PROJECT_DIR}/templates/mnist/docker/Dockerfile"
+      --destination "registry.gitlab.com/alasca.cloud/krake/krake/mnist-e2e-test:ci"
+
 pre-commit:
   stage: pre
   needs:
