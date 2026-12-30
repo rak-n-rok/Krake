@@ -23,8 +23,9 @@ attrs==23.2.0
     #   cmd2
 autopage==0.5.2
     # via cliff
-certifi==2024.2.2
+certifi==2026.11.20
     # via
+    #   -c constraints.txt
     #   influxdb-client
     #   kubernetes
     #   kubernetes-asyncio
@@ -69,8 +70,9 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
-idna==3.6
+idna==3.22
     # via
+    #   -c constraints.txt
     #   etcd3-py
     #   requests
     #   yarl
@@ -229,8 +231,9 @@ pyyaml==6.0.4
     #   tosca-parser
 reactivex==4.0.4
     # via influxdb-client
-requests==2.31.0
+requests==2.34.2
     # via
+    #   -c constraints.txt
     #   etcd3-py
     #   keystoneauth1
     #   krake (krake/pyproject.toml)
@@ -281,8 +284,9 @@ tzdata==2023.4
     # via
     #   oslo-serialization
     #   oslo-utils
-urllib3==1.26.18
+urllib3==2.8.1
     # via
+    #   -c constraints.txt
     #   influxdb-client
     #   kubernetes
     #   kubernetes-asyncio

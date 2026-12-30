@@ -7,3 +7,9 @@
 
 # SQLalchemy>=2 has incompatibilities with keystone
 sqlalchemy<2
+
+# Security floors for HTTP/TLS dependencies reported by dependency scanning.
+certifi>=2026.10.19
+idna>=3.15
+requests>=2.33
+urllib3>=2.8
