@@ -10,13 +10,13 @@ topology_template:
     kube_version:
       type: string
       description: Version of Kubernetes to install
-      default: "1.22.9"
+      default: "1.32.13"
       constraints:
-      - valid_values: [ "1.23.6", "1.22.9", "1.21.12" ]
+      - valid_values: [ "1.32.13" ]
     cri_runtime:
       type: string
       description: CRI Runtime to use with Kubernetes
-      default: "docker"
+      default: "containerd"
       constraints:
       - valid_values: [ docker, containerd ]
     kube_nvidia_support:
@@ -212,7 +212,7 @@ topology_template:
         os:
           properties:
             distribution: ubuntu
-            version: 20.04
+            version: 22.04
             type: linux
 
   outputs:

@@ -105,6 +105,7 @@
     # Simple `httpserver` runs on this externally accessible IP and could
     # serve files that are accessible from Krake components running in containers.
     PYTEST_HTTPSERVER_HOST: "{{ private_ip }}"
+    CI_PIPELINE_ID: "{{ lookup('env', 'CI_PIPELINE_ID') | default('', true) }}"
   vars:
     git_dir: /home/krake/git/krake
     venv_dir: /home/krake/venv
@@ -207,6 +208,8 @@
               --os_project_name {{ os_project_name }}
               --os_username {{ os_username }}
               --os_password {{ os_password }}
+            e2e_pytest_environment:
+              PYTEST_TIMEOUT: 2400
           tags:
             - test_kubernetes_cluster
             - krake_im
@@ -411,6 +414,32 @@
             - always
 
       always:
+
+        - name: List leftover Kubernetes clusters
+          ansible.builtin.shell: |
+            krakectl kube cluster list -o json | python3 -c '
+            import json, sys
+            try:
+                items = json.load(sys.stdin)
+            except Exception:
+                items = []
+            for item in items:
+                print(item["metadata"]["name"])
+            '
+          register: leftover_clusters
+          changed_when: false
+          failed_when: false
+          tags:
+            - always
+            - krake_im
+
+        - name: Delete leftover Kubernetes clusters
+          command: krakectl kube cluster delete {{ item }}
+          loop: "{{ leftover_clusters.stdout_lines | default([]) }}"
+          failed_when: false
+          tags:
+            - always
+            - krake_im
 
         - name: Get docker information
           ansible.builtin.shell: docker ps -a --format '{% raw %}{{.Names}}{% endraw %}'
