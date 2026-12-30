@@ -16,7 +16,7 @@ from functionals.utils import (
     unique_resource_name,
     DEFAULT_WAIT_DELAY,
 )
-from rak.functionals.environment import TOSCA_PATH
+from functionals.environment import TOSCA_PATH
 
 PIPELINE_TAG = "krake_ci_pipeline"
 
@@ -80,10 +80,10 @@ def _cleanup_cluster_resources(cluster_name, cloud_name, provider_name):
     try:
         run(
             f"krakectl kube cluster get {cluster_name}",
-            retry=36,
+            retry=96,
             interval=5,
             condition=check_resource_deleted(
-                f"The Cluster {cluster_name} has not been deleted after 3min."
+                f"The Cluster {cluster_name} has not been deleted after 8min."
             ),
         )
     except Exception:
@@ -200,13 +200,13 @@ def test_cluster_crud(
             condition=cluster_left_online,
         )
         # 7. Wait for the actual Kubernetes cluster to be updated and healthy
-        # In a normal conditions the actual Kubernetes cluster reconciliation
-        # described by `cluster_manifest_update_path` TOSCA takes approximately 5min.
-        # Wait up to 48 retries with 10s delay = 480s = 8min
-        error_message = f"The Cluster {cluster_name} has not been updated after 8min."
+        # Adding a worker node boots a VM and runs the Kubernetes node
+        # configuration, which takes a similar time as the initial creation.
+        # Wait up to 90 retries with 10s delay = 900s = 15min
+        error_message = f"The Cluster {cluster_name} has not been updated after 15min."
         cluster_details = run(
             f"krakectl kube cluster get {cluster_name} -o json",
-            retry=48,
+            retry=90,
             interval=10,
             condition=check_cluster_created_and_up(
                 error_message, expected_state="ONLINE"
@@ -222,13 +222,13 @@ def test_cluster_crud(
             condition=check_return_code(error_message),
         )
         # 10. Wait for the actual Kubernetes cluster to be deleted
-        # In a normal conditions the actual Kubernetes cluster deletion
-        # takes approximately 50sec.
-        # Wait up to 36 retries with 5s delay = 180s = 3min
-        error_message = f"The Cluster {cluster_name} has not been deleted after 3min."
+        # Deletion waits until IM has removed the VMs. If a reconciliation is
+        # still running, that wait includes the remaining IM operation.
+        # Wait up to 96 retries with 5s delay = 480s = 8min
+        error_message = f"The Cluster {cluster_name} has not been deleted after 8min."
         run(
             f"krakectl kube cluster get {cluster_name}",
-            retry=36,
+            retry=96,
             interval=5,
             condition=check_resource_deleted(error_message),
         )

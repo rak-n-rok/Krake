@@ -11,6 +11,7 @@ import yaml
 
 from functionals import utils
 from functionals.environment import Environment, create_multiple_cluster_environment
+from functionals.integration import test_kubernetes_cluster as cluster_e2e
 from functionals.integration import test_kubernetes_migration as migration
 from functionals.integration import test_scheduling as scheduling
 from functionals.resource_definitions import (
@@ -411,6 +412,47 @@ def test_unique_resource_name_keeps_prefix_and_differs():
     assert first.startswith("echo-demo-")
     assert len(first.rsplit("-", 1)[1]) == 8
     assert first != second
+
+
+def test_tosca_pipeline_tag_marks_compute_nodes(monkeypatch, tmp_path):
+    """Write the CI pipeline ID onto every TOSCA Compute node."""
+    src = tmp_path / "im-cluster.yaml"
+    src.write_text(
+        yaml.safe_dump(
+            {
+                "topology_template": {
+                    "node_templates": {
+                        "front": {"type": "tosca.nodes.indigo.Compute"},
+                        "wn": {"type": "tosca.nodes.indigo.Compute"},
+                        "network_public": {
+                            "type": "tosca.nodes.network.Network"
+                        },
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setenv("CI_PIPELINE_ID", "42")
+
+    tagged_path = cluster_e2e._tosca_with_pipeline_tag(str(src))
+    with open(tagged_path) as tagged_file:
+        template = yaml.safe_load(tagged_file)
+
+    nodes = template["topology_template"]["node_templates"]
+    assert nodes["front"]["properties"]["tags"]["krake_ci_pipeline"] == "42"
+    assert nodes["wn"]["properties"]["tags"]["krake_ci_pipeline"] == "42"
+    assert "properties" not in nodes["network_public"]
+
+
+def test_tosca_pipeline_tag_keeps_source_without_pipeline_id(
+    monkeypatch, tmp_path
+):
+    """Keep the original TOSCA file when CI_PIPELINE_ID is unset."""
+    src = tmp_path / "im-cluster.yaml"
+    src.write_text("topology_template: {}\n")
+    monkeypatch.delenv("CI_PIPELINE_ID", raising=False)
+
+    assert cluster_e2e._tosca_with_pipeline_tag(str(src)) == str(src)
 
 
 def test_transient_and_conflict_markers_ignore_success():

@@ -17,6 +17,35 @@ PIPELINE_TAG = "krake_ci_pipeline"
 INFRA_TAG = "IM_INFRA_ID"
 
 
+def _server_metadata(server):
+    """Return the metadata dictionary of an OpenStack server.
+
+    Args:
+        server: OpenStack server resource.
+
+    Returns:
+        dict: Server metadata, or an empty dictionary.
+    """
+    metadata = server.metadata or getattr(server, "properties", None) or {}
+    return {str(key): str(value) for key, value in metadata.items()}
+
+
+def _im_servers(conn):
+    """Return the servers that IM created in this project.
+
+    Args:
+        conn: OpenStack SDK connection.
+
+    Returns:
+        list: Server resources that carry the IM infrastructure ID.
+    """
+    servers = []
+    for server in conn.compute.servers(details=True):
+        if _server_metadata(server).get(INFRA_TAG):
+            servers.append(server)
+    return servers
+
+
 def _pipeline_servers(conn, pipeline_id):
     """Return the servers tagged for this pipeline.
 
@@ -29,8 +58,8 @@ def _pipeline_servers(conn, pipeline_id):
     """
     servers = []
     for server in conn.compute.servers(details=True):
-        metadata = server.metadata or {}
-        if metadata.get(PIPELINE_TAG) == pipeline_id:
+        metadata = _server_metadata(server)
+        if metadata.get(PIPELINE_TAG) == str(pipeline_id):
             servers.append(server)
     return servers
 
@@ -134,13 +163,19 @@ def main():
     conn = openstack.connect()
     servers = _pipeline_servers(conn, pipeline_id)
     if not servers:
+        leftover_im_servers = _im_servers(conn)
         print(f"No IM servers tagged for pipeline {pipeline_id}.")
+        if leftover_im_servers:
+            names = ", ".join(
+                f"{server.name} ({server.id})" for server in leftover_im_servers
+            )
+            print(f"IM servers still present in the project: {names}.")
         return 0
 
     infrastructure_ids = {
-        (server.metadata or {}).get(INFRA_TAG)
+        _server_metadata(server).get(INFRA_TAG)
         for server in servers
-        if (server.metadata or {}).get(INFRA_TAG)
+        if _server_metadata(server).get(INFRA_TAG)
     }
     keypair_names = {server.key_name for server in servers}
     server_ids = {server.id for server in servers}

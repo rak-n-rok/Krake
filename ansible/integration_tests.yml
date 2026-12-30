@@ -209,7 +209,9 @@
               --os_username {{ os_username }}
               --os_password {{ os_password }}
             e2e_pytest_environment:
-              PYTEST_TIMEOUT: 2400
+              PYTEST_TIMEOUT: 3600
+              CI_PIPELINE_ID: >-
+                {{ lookup('env', 'CI_PIPELINE_ID') | default('', true) }}
           tags:
             - test_kubernetes_cluster
             - krake_im
@@ -454,6 +456,21 @@
           ansible.builtin.shell: docker logs {{ item | quote }} > /tmp/krake_{{ item }}.log 2>&1
           with_items: "{{ dockers.stdout_lines }}"
           failed_when: false
+          tags:
+            - always
+
+        # Collect the IM service logs from /var/log/im inside the container.
+        - name: Save IM service logs
+          ansible.builtin.shell: |
+            docker exec {{ im_host | quote }} sh -c '
+              for f in /var/log/im/*; do
+                [ -f "$f" ] || continue
+                echo "===== $f ====="
+                cat "$f"
+              done
+            ' > /tmp/krake_im-service.log 2>&1
+          failed_when: false
+          when: im_host in dockers.stdout_lines
           tags:
             - always
 
