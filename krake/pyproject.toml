@@ -38,12 +38,15 @@ dependencies = [
     "requests<=2.31.0",
     "semantic-version>=2.10",
     "tosca-parser==2.6.*",
-    "webargs==8.*",
+    "webargs>=8.7.1,<9",
     "yarl==1.*",
 ]
 
 [tool.setuptools.packages.find]
 exclude = ["cluster_certs", "logs"]
+
+[tool.setuptools.package-data]
+"krake.api" = ["openapi.yaml"]
 
 [tool.setuptools.dynamic]
 version = {attr = "krake.__about__.__version__"}
