@@ -291,7 +291,7 @@ wcwidth==0.2.13
     # via
     #   cmd2
     #   prettytable
-webargs==8.4.0
+webargs==8.7.1
     # via krake (krake/pyproject.toml)
 websocket-client==1.7.0
     # via kubernetes

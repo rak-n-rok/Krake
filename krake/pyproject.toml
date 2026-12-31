@@ -38,7 +38,7 @@ dependencies = [
     "requests<=2.31.0",
     "semantic-version>=2.10",
     "tosca-parser==2.6.*",
-    "webargs==8.*",
+    "webargs>=8.7.1,<9",
     "yarl==1.*",
 ]
 
