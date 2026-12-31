@@ -45,6 +45,9 @@ dependencies = [
 [tool.setuptools.packages.find]
 exclude = ["cluster_certs", "logs"]
 
+[tool.setuptools.package-data]
+"krake.api" = ["openapi.yaml"]
+
 [tool.setuptools.dynamic]
 version = {attr = "krake.__about__.__version__"}
 

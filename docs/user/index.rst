@@ -10,3 +10,4 @@ User Documentation
     observer-schema
     user-stories
     problem
+    openapi

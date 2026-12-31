@@ -26,6 +26,7 @@ import ssl
 
 from aiohttp import web, ClientSession, TCPConnector
 from functools import partial
+from importlib.resources import files
 from krake.api.database import Session
 
 from krake.data.core import RoleBinding
@@ -62,6 +63,18 @@ async def me(request):
 @routes.get("/release")
 async def release(request):
     return web.json_response("You released the Krake.", status=202)
+
+
+@routes.get("/openapi.yaml")
+async def openapi_spec(request):
+    spec = (
+        files("krake.api").joinpath("openapi.yaml").read_text(encoding="utf-8")
+    )
+    return web.Response(
+        text=spec,
+        content_type="application/yaml",
+        charset="utf-8",
+    )
 
 
 def create_app(config):
