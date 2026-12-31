@@ -67,9 +67,7 @@ async def release(request):
 
 @routes.get("/openapi.yaml")
 async def openapi_spec(request):
-    spec = (
-        files("krake.api").joinpath("openapi.yaml").read_text(encoding="utf-8")
-    )
+    spec = files("krake.api").joinpath("openapi.yaml").read_text(encoding="utf-8")
     return web.Response(
         text=spec,
         content_type="application/yaml",

@@ -91,9 +91,9 @@ def test_openapi_documents_current_resource_schema():
 def test_openapi_documents_watch_streams():
     """List operations document watch streams as NDJSON ``WatchEvent`` items."""
     spec = load_spec()
-    watch = spec["paths"]["/kubernetes/namespaces/{namespace}/applications"][
-        "get"
-    ]["responses"]["200"]
+    watch = spec["paths"]["/kubernetes/namespaces/{namespace}/applications"]["get"][
+        "responses"
+    ]["200"]
     ndjson = watch["content"]["application/x-ndjson"]
     item_schema = ndjson.get("itemSchema") or ndjson.get("schema")
 
