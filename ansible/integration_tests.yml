@@ -109,7 +109,6 @@
     git_dir: /home/krake/git/krake
     venv_dir: /home/krake/venv
     test_dir: rak/functionals
-    e2e_pytest_flags: "-v --durations=0"
     os_auth_url: "{{ lookup('env', 'OS_AUTH_URL') }}"
     os_project_name: "{{ lookup('env', 'OS_PROJECT_NAME') }}"
     os_username: "{{ lookup('env', 'OS_USERNAME') }}"
@@ -374,8 +373,8 @@
                 - krake_with_clusters
           vars:
             e2e_pytest_name: Run application example tests for krake
-            e2e_pytest_extra_flags: "-s"
             e2e_pytest_args: >-
+              -s
               {{ git_dir }}/{{ test_dir }}/integration/test_example_applications.py
               --k8sclusters {{ k8s_clusters[0] }} {{ k8s_clusters[1] }}
             e2e_pytest_environment:

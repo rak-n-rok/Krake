@@ -880,11 +880,11 @@ def _is_not_found(response):
         return False
     try:
         problem = response.json
+        return isinstance(problem, dict) and (
+            problem.get("status") == 404 or problem.get("title") == "NOT_FOUND_ERROR"
+        )
     except json.JSONDecodeError:
         return "(NotFound)" in response.output or response.output.startswith("404 ")
-    return isinstance(problem, dict) and (
-        problem.get("status") == 404 or problem.get("title") == "NOT_FOUND_ERROR"
-    )
 
 
 def allow_404(response):
